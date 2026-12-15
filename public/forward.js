@@ -86,6 +86,12 @@
     const d = pts.map((p, i) => `${i ? 'L' : 'M'}${(i / (pts.length - 1) * W).toFixed(1)},${sy(p.eq).toFixed(1)}`).join('');
     return `<svg class="vd-eq" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none"><line x1="0" x2="${W}" y1="${sy(0)}" y2="${sy(0)}" stroke="#555" stroke-dasharray="3 3"/><path d="${d}" fill="none" stroke="${ys[ys.length - 1] >= 0 ? '#26a69a' : '#ef5350'}" stroke-width="1.6"/></svg>`;
   }
+  // forward results by the market regime of the bar before entry
+  const REG = [['trend', 'Тренд / флэт', ['тренд', 'флэт']], ['vol', 'Волатильность', ['тихо', 'обычно', 'бурно']], ['sess', 'Сессия (UTC)', ['Азия', 'Европа', 'США', 'вечер']]];
+  function regRows(R) {
+    if (!R || !Object.keys(R).length) return '';
+    return `<table class="vd-tbl fw-pm"><tr><th>Режим при входе</th><th>Сделок</th><th>Доля прибыльных</th><th>Итог</th></tr>${REG.map(([d, title, keys]) => `<tr><td colspan="4" class="vd-cl">${esc(T(title))}</td></tr>` + keys.map(k => { const o = (R[d] || {})[k]; return o ? `<tr><td>${esc(T(k))}</td><td class="v" data-noi18n>${o.n}</td><td class="v" data-noi18n>${pct(o.w / o.n)}</td><td class="v ${o.net > 0 ? 'pos' : o.net < 0 ? 'neg' : ''}" data-noi18n>${f(o.net)}</td></tr>` : ''; }).join('')).join('')}</table>`;
+  }
   async function show(id) {
     const { dlg, close } = overlay('vd-rep fw-rep');
     let timer = null, armDel = false;
@@ -96,7 +102,7 @@
       const t = r.test, c = t.cmp, V = t.state === 'stopped' ? { code: 'na', title: 'ОСТАНОВЛЕН', text: 'Тест остановлен: новые сделки не записываются. Журнал и сравнение сохранены.' } : t.verdict;
       const flags = j => [j.vanished ? T('исчезла с истории') : '', j.late ? T('задним числом') : '', j.gap ? T('после перерыва') : '', !j.xt && !j.vanished ? T('открыта') : ''].filter(Boolean).join(', ');
       const jr = t.journal.slice().reverse().map(j => `<tr class="${j.vanished || j.late ? 'bad' : ''}"><td data-noi18n>${dt(j.et)}</td><td><span>${esc(T(j.side === 'long' ? 'лонг' : 'шорт'))}</span></td><td class="v" data-noi18n>${f(j.ep, 5).replace(/0+$/, '').replace(/\.$/, '')}</td>
-        <td data-noi18n>${dt(j.xt)}</td><td class="v" data-noi18n>${j.xp !== undefined && j.xp !== null ? f(j.xp, 5).replace(/0+$/, '').replace(/\.$/, '') : '—'}</td><td class="v ${j.net === undefined ? "" : j.net >= 0 ? "pos" : "neg"}" data-noi18n>${j.net !== undefined ? f(j.net) : "—"}</td><td class="fw-fl">${esc(flags(j))}</td></tr>`).join('');
+        <td data-noi18n>${dt(j.xt)}</td><td class="v" data-noi18n>${j.xp !== undefined && j.xp !== null ? f(j.xp, 5).replace(/0+$/, '').replace(/\.$/, '') : '—'}</td><td class="v ${j.net === undefined ? "" : j.net >= 0 ? "pos" : "neg"}" data-noi18n>${j.net !== undefined ? f(j.net) : "—"}</td><td class="v" data-noi18n>${j.mfe !== undefined ? `+${f(j.mfe, 1)} / −${f(j.mae, 1)}` : '—'}</td><td class="fw-fl">${esc(flags(j))}</td></tr>`).join('');
       dlg.innerHTML = `<div class="ind-h"><b data-noi18n>${esc(t.name)} · ${esc(t.symbol)} ${esc(t.interval)}</b><span class="sp"></span><button class="ind-x" title="Закрыть (Esc)">✕</button></div>
         <div class="ind-b vd-b">
           <div class="vd-verdict ${VERD[V.code] || 'na'}"><div class="vd-vt">${esc(V.title)}</div><div class="vd-vs">${esc(V.text)}</div></div>
@@ -114,8 +120,12 @@
           <div class="ind-grp">Форвард против бэктеста</div>
           <table class="vd-gates fw-chk">${c.checks.map(k => { const [ic, cls] = CHK[k.status] || CHK.na; return `<tr class="${k.status === 'crit' ? 'fail' : k.status === 'ok' ? 'pass' : k.status}"><td class="ic">${ic}</td><td>${esc(T(k.label))}</td><td class="v"><span>бэктест</span> <span data-noi18n>${esc(fmtCheck(k, k.bt))}</span></td><td class="v"><span>форвард</span> <span data-noi18n>${esc(fmtCheck(k, k.fw))}</span></td><td class="nt">${esc(k.note || '')}</td></tr>`; }).join('')}</table>
           <div class="vd-hint"><span>Бэктест</span>: <span data-noi18n>${t.base.n}</span> <span>сделок</span> <span data-noi18n>${dt(t.base.from)} … ${dt(t.base.to)}</span>, <span>доля прибыльных</span> <span data-noi18n>${pct(t.base.win)}</span>, <span>средняя сделка</span> <span data-noi18n>${f(t.base.avg)}</span>.</div>
+          ${t.cats ? `<div class="ind-grp">Разбор сделок</div>
+          <table class="vd-tbl fw-pm"><tr><th>Как прошла сделка</th><th>Форвард</th><th>Доля</th><th>Итог</th><th>В бэктесте</th></tr>${t.cats.map(k => { const b = (t.base.cats || []).find(x => x.k === k.k); const worse = b && k.n >= 3 && k.k.startsWith('loss') && k.share > b.share * 1.5 + 0.05; return `<tr class="${worse ? 'warn' : ''}"><td><span>${esc(T(k.label))}</span>${k.note ? `<div class="vd-cl">${esc(T(k.note))}</div>` : ''}</td><td class="v" data-noi18n>${k.n}</td><td class="v" data-noi18n>${pct(k.share)}</td><td class="v ${k.net > 0 ? 'pos' : k.net < 0 ? 'neg' : ''}" data-noi18n>${k.n ? f(k.net) : ''}</td><td class="v" data-noi18n>${b ? pct(b.share) : '—'}</td></tr>`; }).join('')}</table>
+          <div class="vd-hint">Ход считается в ATR бара перед входом: лучший (MFE) и худший (MAE) за время сделки. Строка подсвечена, если такой убыток на форварде встречается заметно чаще, чем в бэктесте.</div>
+          ${regRows(t.regs)}` : ''}
           <div class="ind-grp">Журнал бумажных сделок</div>
-          ${jr ? `<table class="vd-tbl fw-jr"><tr><th>Вход</th><th>Сторона</th><th>Цена</th><th>Выход</th><th>Цена</th><th>Итог</th><th>Отметки</th></tr>${jr}</table>` : '<div class="ind-empty">Сделок пока нет. Первая появится, когда стратегия даст сигнал на закрытом баре.</div>'}
+          ${jr ? `<table class="vd-tbl fw-jr"><tr><th>Вход</th><th>Сторона</th><th>Цена</th><th>Выход</th><th>Цена</th><th>Итог</th><th>MFE / MAE, ATR</th><th>Отметки</th></tr>${jr}</table>` : '<div class="ind-empty">Сделок пока нет. Первая появится, когда стратегия даст сигнал на закрытом баре.</div>'}
         </div>
         <div class="ind-f"><label class="ind-bool fw-tgl"><input type="checkbox" id="fwTg2" ${t.telegram ? 'checked' : ''}> <span>Telegram</span></label>
           <button class="ind-btn" data-a="chart">Открыть график</button><span class="sp"></span>

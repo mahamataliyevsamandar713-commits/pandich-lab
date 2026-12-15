@@ -105,6 +105,49 @@ export function summarizeForward(test, cmp) {
   const f = (x, d = 2) => (fin(x) ? (+x).toFixed(d) : '—');
   const L = [`FORWARD ${test.id} "${test.name}" ${test.symbol} ${test.interval} (${test.state}) since ${new Date(test.startBar * 1000).toISOString().slice(0, 16)}: ${cmp.verdict.title} — ${cmp.verdict.text}`];
   L.push(`closed ${cmp.n}, open ${cmp.open}, net ${f(cmp.net)}, win ${f(cmp.win * 100, 0)}%, PF ${f(cmp.pf)}, max DD ${f(cmp.dd)}; backtest: ${test.base.n} trades, win ${f(test.base.win * 100, 0)}%, avg ${f(test.base.avg)}, DD95 ${f(test.base.dd95)}${test.base.minTRL !== undefined ? `; minimum track record (95%, per-trade Sharpe ${f(test.base.srTrade, 3)}): ${fin(test.base.minTRL) ? test.base.minTRL : 'never (no edge in backtest)'} trades` : ''}`);
+  const cs = catSummary(test.journal.filter(j => j.xt && !j.vanished));
+  if (cs) L.push(`post-mortem (forward vs backtest share): ${cs.filter(c => c.n || (test.base.cats || []).find(b => b.k === c.k && b.n)).map(c => { const b = (test.base.cats || []).find(x => x.k === c.k); return `${c.k} ${c.n} (${f(c.share * 100, 0)}%${b ? ` vs ${f(b.share * 100, 0)}%` : ''}) net ${f(c.net)}`; }).join('; ')}`);
   for (const c of cmp.checks) L.push(`  [${c.status}] ${c.label}: backtest ${typeof c.bt === 'number' ? f(c.bt, 3) : c.bt ?? '—'} vs forward ${typeof c.fw === 'number' ? f(c.fw, 3) : c.fw ?? '—'} (${c.note})`);
   return L.join('\n');
+}
+
+// ── trade post-mortem by rules (no AI): how each closed trade went, in ATR at entry ──
+// MFE / MAE = best / worst excursion between entry and exit; ATR(14) of the bar before entry.
+export const CATS = [
+  ['loss_fast', 'Убыток: сразу против нас', 'в плюс не выходила (< 0,3 ATR) — вопрос ко входу'],
+  ['loss_mid', 'Убыток после колебаний', 'была в плюсе 0,3–1 ATR'],
+  ['loss_giveback', 'Убыток: была в плюсе ≥ 1 ATR', 'прибыль была и ушла — вопрос к выходу / сопровождению'],
+  ['scratch', '≈ ноль', 'выход у цены входа (< 0,15 ATR): безубыток, издержки'],
+  ['win_giveback', 'Прибыль, но отдали больше половины хода', 'взяли < 50% лучшего хода — выход поздний'],
+  ['win_kept', 'Прибыль: взяли ≥ половины хода', ''],
+];
+export function atrAt(bars) {
+  const t = [], a = []; let x = null;
+  for (let i = 0; i < bars.length; i++) {
+    const b = bars[i], tr = i ? Math.max(b.high - b.low, Math.abs(b.high - bars[i - 1].close), Math.abs(b.low - bars[i - 1].close)) : b.high - b.low;
+    x = x === null ? tr : (x * 13 + tr) / 14; t.push(Math.floor(b.openTime / 1000)); a.push(i >= 14 ? x : null);
+  }
+  const idx = et => { let lo = 0, hi = t.length - 1, k = -1; while (lo <= hi) { const m = (lo + hi) >> 1; if (t[m] <= et) { k = m; lo = m + 1; } else hi = m - 1; } return k; };
+  return { atr: et => { const k = idx(et); return k > 0 ? a[k - 1] : null; }, idx, t };
+}
+// one trade: { et, xt, ep, xp, size, net } → { mfe, mae, cat } (ATR units); null when the bars do not cover it
+export function tradeAutopsy(tr, bars, A = atrAt(bars)) {
+  const atr = A.atr(tr.et); if (!(atr > 0) || !tr.xt) return null;
+  const i0 = A.idx(tr.et), i1 = A.idx(tr.xt); if (i0 < 0 || i1 < i0) return null;
+  const dir = tr.size > 0 ? 1 : -1; let hi = -Infinity, lo = Infinity;
+  for (let i = i0; i <= i1; i++) { hi = Math.max(hi, bars[i].high); lo = Math.min(lo, bars[i].low); }
+  const mfe = Math.max(0, (dir > 0 ? hi - tr.ep : tr.ep - lo) / atr), mae = Math.max(0, (dir > 0 ? tr.ep - lo : hi - tr.ep) / atr), got = (tr.xp - tr.ep) * dir / atr;
+  const cat = Math.abs(got) < 0.15 ? 'scratch' : tr.net < 0 ? (mfe < 0.3 ? 'loss_fast' : mfe >= 1 ? 'loss_giveback' : 'loss_mid') : (mfe > 0 && got >= 0.5 * mfe ? 'win_kept' : 'win_giveback');
+  return { mfe: +mfe.toFixed(2), mae: +mae.toFixed(2), got: +got.toFixed(2), cat };
+}
+// shares of each category in a set of trades that carry .cat (and .net)
+export function catSummary(trades) {
+  const c = trades.filter(t => t.cat), n = c.length; if (!n) return null;
+  return CATS.map(([k, label, note]) => { const g = c.filter(t => t.cat === k); return { k, label, note, n: g.length, share: g.length / n, net: g.reduce((s, t) => s + (t.net || 0), 0) }; });
+}
+// results by the regime stored on each trade (.reg = { trend, vol, sess })
+export function regSummary(trades) {
+  const out = {};
+  for (const t of trades) for (const [d, v] of Object.entries(t.reg || {})) { if (!v) continue; const o = ((out[d] ||= {})[v] ||= { n: 0, net: 0, w: 0 }); o.n++; o.net += t.net || 0; if ((t.net || 0) > 0) o.w++; }
+  return out;
 }

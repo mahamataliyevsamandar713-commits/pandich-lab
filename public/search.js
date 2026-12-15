@@ -43,6 +43,8 @@ async function plan(text, info, src = {}) {
     <div class="sr-row"><label class="sr-lbl">${esc(T('Время'))}</label><select id="srMin">${[[30, '30 мин'], [60, '1 час'], [120, '2 часа'], [240, 'до 4 часов'], [480, 'до 8 часов']].map(([v, l]) => `<option value="${v}"${v === 120 ? ' selected' : ''}>${esc(T(l))}</option>`).join('')}</select>
       <label class="sr-lbl">${esc(T('Попыток, максимум'))}</label><input id="srAtt" type="number" min="3" max="300" value="60">
       <label class="sr-lbl">${esc(T('Модель'))}</label><select id="srModel">${(c.models || []).map(x => `<option${x === 'sonnet' ? ' selected' : ''}>${esc(x)}</option>`).join('')}</select></div>
+    <div class="sr-row"><label class="sr-lbl">${esc(T('История, баров'))}</label><input id="srBars" type="number" min="2000" max="${c.maxBars || 50000}" step="1000" value="20000"><span class="muted sr-hint" id="srSpan" data-noi18n></span></div>
+    <div class="muted sr-hint" id="srHoldHint" data-noi18n></div>
     <label class="sr-lbl">${esc(T('Критерии (на данных разработки, после издержек)'))}</label><div class="sr-crits">${crit}</div>
     <label class="sr-chk"><input type="checkbox" id="srStop" checked> ${esc(T('Остановиться на первой стратегии, прошедшей всё'))}</label>
     <label class="sr-chk"><input type="checkbox" id="srTg" checked> ${esc(T('Сообщить в Telegram, когда закончится (если настроен)'))}</label>
@@ -55,6 +57,19 @@ async function plan(text, info, src = {}) {
     g.querySelectorAll('.sr-chip').forEach(x => x.classList.toggle('on', x === b));
     if (g.dataset.name === 'preset') { const P = (c.presets || {})[b.dataset.v]; if (P) { setCrit(P.criteria); lockCrit(P.locked || []); } box.querySelector('.sr-wr').classList.toggle('hidden', b.dataset.v !== 'winrate'); }
   }));
+  // history span and the held-out trade minimum, updated as the numbers change
+  const tfSec = (x => { const m = String(x).match(/^(\d+)([mhdwM]?)$/); if (!m) return 3600; const k = { '': 60, m: 60, h: 3600, d: 86400, w: 604800, M: 2592000 }[m[2]]; return +m[1] * k; })(tf);
+  const allWeek = /USDT$|BTC|ETH/i.test(sym); // crypto trades 24/7, the rest ~5 × 23 h a week
+  const spanTxt = bars => { const sec = bars * tfSec, wk = sec / (allWeek ? 7 * 86400 : 5 * 23 * 3600), d = sec / (allWeek ? 86400 : 23 * 3600); return wk >= 8 ? `≈ ${(wk / 4.35).toFixed(wk >= 44 ? 0 : 1)} ${T('мес.')}` : wk >= 1.5 ? `≈ ${wk.toFixed(1)} ${T('нед.')}` : `≈ ${d.toFixed(1)} ${T('торг. дн.')}`; };
+  const hint = () => {
+    const bars = Math.max(2000, Math.min(c.maxBars || 50000, +$('srBars').value || 20000)), dv = c.devShare || 0.7, cb = box.querySelector('.sr-crit input[data-k="trades"]');
+    const tmin = cb && cb.checked ? Math.max(1, +box.querySelector('input[data-v="trades"]').value || 0) : 30, hmin = Math.ceil(tmin * (1 - dv) / dv);
+    $('srSpan').textContent = `${spanTxt(bars)} · ${T('разработка')} ${spanTxt(Math.round(bars * dv))}, ${T('отложено')} ${spanTxt(Math.round(bars * (1 - dv)))}`;
+    $('srHoldHint').textContent = `${T('На отложенных нужно')} ≥ ${hmin} ${T('сделок')} (${tmin} × ${Math.round((1 - dv) * 100)}/${Math.round(dv * 100)}). ${T('Если стратегия торгует редко, кандидаты провалятся именно здесь — тогда увеличьте историю.')}`;
+  };
+  ['srBars'].forEach(id => $(id).addEventListener('input', hint)); box.querySelectorAll('.sr-crit input').forEach(x => x.addEventListener('input', hint)); box.querySelectorAll('.sr-crit input').forEach(x => x.addEventListener('change', hint));
+  box.querySelectorAll('.sr-chip').forEach(x => x.addEventListener('click', () => setTimeout(hint)));
+  hint();
   const close = () => { m.classList.add('hidden'); box.classList.remove('sr-plan'); };
   $('srCancel').onclick = close;
   $('srGo').onclick = async () => {
@@ -63,7 +78,7 @@ async function plan(text, info, src = {}) {
     box.querySelectorAll('.sr-crit input[type=checkbox]').forEach(cb => { const k = cb.dataset.k, inp = box.querySelector(`input[data-v="${k}"]`); criteria[k] = cb.checked ? (k === 'net' ? 0 : Number(inp.value)) : ''; });
     const bk = pick('base');
     const base = bk.startsWith('script:') ? { kind: 'script', name: onChart[+bk.slice(7)].name, code: onChart[+bk.slice(7)].code } : bk.startsWith('file:') ? { kind: 'file', name: src.files[+bk.slice(5)].name, code: src.files[+bk.slice(5)].code } : bk === 'idea' ? { kind: 'idea', name: T('идея из текста') } : null;
-    const body = { task: $('srTask').value.trim(), base, preset: pick('preset') || 'normal', symbol: sym, interval: tf, direction: pick('direction'), style: pick('style'), minutes: +$('srMin').value, attempts: +$('srAtt').value, model: $('srModel').value, criteria, stopOnPass: $('srStop').checked, telegram: $('srTg').checked };
+    const body = { task: $('srTask').value.trim(), base, preset: pick('preset') || 'normal', symbol: sym, interval: tf, direction: pick('direction'), style: pick('style'), minutes: +$('srMin').value, attempts: +$('srAtt').value, model: $('srModel').value, bars: Math.max(2000, Math.min(c.maxBars || 50000, +$('srBars').value || 20000)), criteria, stopOnPass: $('srStop').checked, telegram: $('srTg').checked };
     if (!body.task) { $('srTask').focus(); return; }
     $('srGo').disabled = true;
     const r = await api('/api/search/start', body);
@@ -96,6 +111,16 @@ function eqSvg(a) {
     <path d="${line(pts.filter(p => !p[2]))}" stroke="#8b8e96" fill="none" stroke-width="1.4"/><path d="${line(pts.filter((p, i) => p[2] || (i === dev.length - 1)))}" stroke="#2962ff" fill="none" stroke-width="1.6"/>
     <line x1="${bx}" x2="${bx}" y1="0" y2="${H}" stroke="#2962ff" stroke-dasharray="2 2"/></svg>`;
 }
+// results by market regime (bar before entry): development, and the held-out part once it was opened
+const REG_DIMS = [['trend', 'Тренд / флэт'], ['vol', 'Волатильность'], ['sess', 'Сессия (UTC)']];
+function regTable(a) {
+  const D = a.regDev, H = a.regHold; if (!D) return '';
+  const cell = c => (c && c.n ? `<td>${c.n}</td><td>${c.win == null ? '—' : n2(c.win, 0) + '%'}</td><td>${c.pf === 'inf' ? '∞' : c.pf == null ? '—' : n2(c.pf)}</td><td class="${c.net > 0 ? 'pos' : c.net < 0 ? 'neg' : ''}">${n2(c.net)}</td>` : '<td>0</td><td></td><td></td><td></td>');
+  const rows = REG_DIMS.map(([dim, title]) => `<tr><td colspan="${H ? 9 : 5}" class="muted">${esc(T(title))}</td></tr>` + Object.keys(D[dim] || {}).map(k => `<tr><td>${esc(T(k))}</td>${cell(D[dim][k])}${H ? cell(H[dim] && H[dim][k]) : ''}</tr>`).join('')).join('');
+  return `<details class="sr-reg"><summary>${esc(T('По режимам рынка'))}</summary><table class="vd-tbl sr-mt"><tr><th></th><th colspan="4">${esc(T('Разработка'))}</th>${H ? `<th colspan="4">${esc(T('Отложенные'))}</th>` : ''}</tr>
+    <tr><th></th>${`<th>${esc(T('Сделок'))}</th><th>${esc(T('Винрейт'))}</th><th>PF</th><th>Net</th>`.repeat(H ? 2 : 1)}</tr>${rows}</table>
+    <div class="muted sr-hint">${esc(T('Режим — по бару перед входом: тренд/флэт — эффективность цены за 20 баров выше/ниже своей медианы за 500 баров; волатильность — место ATR среди 500 прошлых баров (треть).'))}</div></details>`;
+}
 function card(v, a) {
   const val = a.validation, verdict = val ? val.verdict.title : (a.stage === 'hold-pass' ? T('полная проверка идёт…') : '');
   const cls = a.passed ? 'pos' : val ? 'neg' : '';
@@ -105,6 +130,7 @@ function card(v, a) {
     ${a.inputs && Object.keys(a.inputs).length ? `<div class="muted sr-hint" data-noi18n>${esc(Object.entries(a.inputs).map(([k, x]) => `${k} = ${x}`).join(', '))}</div>` : ''}
     <table class="vd-tbl sr-mt"><tr><th></th><th>${esc(T('Сделок'))}</th><th>${esc(T('Винрейт'))}</th><th>PF</th><th>${esc(T('Ср. выигрыш'))}</th><th>${esc(T('Ср. убыток'))}</th><th>${esc(T('На сделку'))}</th><th>${esc(T('Худшая'))}</th><th>DD</th></tr>
       ${[['Разработка', a.dev], ['Отложенные', a.hold]].filter(x => x[1]).map(([l, m]) => `<tr><td>${esc(T(l))}</td><td>${m.n}</td><td>${n2(m.win, 1)}%</td><td>${n2(m.pf)}</td><td>${n2(m.avgWin)}</td><td>${n2(m.avgLoss)}</td><td title="${esc(T('в R = в средних убытках'))}">${n2(m.expectancy)} (${n2(m.expR)}R)</td><td>${n2(m.worst)}</td><td>${n2(m.ddPct, 1)}%</td></tr>`).join('')}</table>
+    ${regTable(a)}
     ${val ? `<div class="muted sr-hint" data-noi18n>${esc(T('Регион'))} Sharpe ${n2(val.regionMean)} ± ${n2(val.regionSE)} · ${esc(T('с поправкой на'))} ${val.trials} ${esc(T('испытаний'))}: ${n2(val.dsr)}${val.cpcv ? ` · CPCV ${n2(val.cpcv.median)}, PBO ${n2(val.cpcv.pbo * 100, 0)}%` : ''}</div>` : ''}
     <div class="sr-card-b">${val ? `<button class="ind-btn sr-rep" data-n="${a.n}">${esc(T('Открыть отчёт'))}</button>` : ''}<button class="ind-btn sr-add" data-n="${a.n}">${esc(T('На график'))}</button></div></div>`;
 }

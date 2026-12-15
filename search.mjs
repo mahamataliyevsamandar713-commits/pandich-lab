@@ -94,7 +94,7 @@ export function brief(S, { now = Date.now() } = {}) {
   L.push(`Development data: ${S.bars.devBars} bars (${iso(S.bars.devFrom)} … ${iso(S.bars.devTo)}). The last ${Math.round((1 - S.devShare) * 100)}% of history is HELD OUT: you never see it; a candidate that passes every criterion is checked there by the app (pass / fail only).`);
   L.push(`Criteria on development data (after spread, slippage, commission): ${Object.entries(S.criteria).map(([k, v]) => `${CRITERIA[k].short} ${CRITERIA[k].dir === 'min' ? '≥' : '≤'} ${CRITERIA[k].fmt(v)}`).join(', ')}.`);
   L.push(`Budget: attempt ${A.length + 1} of ${S.limits.attempts}, ~${Math.round(left / 60000)} min left. Submit up to ${PER_TURN} attempts this turn: node ql.mjs attempt work/<name>.pine "<one-line logic>" [--grid '{"<input title>":[v1,v2],…}'] (a grid: up to ${GRID_MAX} parameter sets scored at once, each counts as a trial). Trials so far: ${S.trials || 0}.`);
-  L.push(`Held-out openings used: ${S.holdLooks}/${HOLD_MAX}.`);
+  L.push(`Held-out openings used: ${S.holdLooks}/${HOLD_MAX}. A candidate with exactly the same trades as an earlier one does not spend an opening — but it also teaches nothing new: change the logic, not just the name.`);
   if (A.length) {
     const fam = {}; for (const a of A) fam[a.family || '?'] = (fam[a.family || '?'] || 0) + 1;
     const axes = {}; for (const a of A) for (const k of Object.keys(a.grid || {})) axes[k] = (axes[k] || 0) + 1;
@@ -103,6 +103,8 @@ export function brief(S, { now = Date.now() } = {}) {
     const best = [...A].filter(a => a.dev).sort((a, b) => b.score - a.score).slice(0, 5);
     L.push('Closest so far (development data):');
     for (const a of best) L.push(`  #${a.n} ${a.title}${a.inputs && Object.keys(a.inputs).length ? ' ' + JSON.stringify(a.inputs) : ''} — ${a.logic} | ${a.gates.map(g => (g.ok ? '✓ ' : '✗ ') + g.text).join('; ')} | score ${a.score}${a.stage === 'hold-fail' ? ' | HELD-OUT: FAILED' : a.stage === 'hold-pass' || a.stage === 'validated' ? ' | HELD-OUT: PASSED' : a.stage === 'repaint' ? ' | REPAINTS — rejected' : ''}`);
+    const top = best.find(a => a.regDev);
+    if (top) L.push(`Regimes of #${top.n} on development data (bar before entry; trend = efficiency ratio above its trailing median, volatility = ATR percentile, session = UTC hour): ${regimeLine(top.regDev)}. A regime filter (e.g. skip ranges, skip the volatile third, one session) is a legitimate variation — but it costs trades.`);
     L.push('Last attempts:');
     for (const a of A.slice(-8)) L.push(`  #${a.n} ${a.title}: ${a.error ? 'ERROR ' + a.error : a.fail ? 'failed ' + a.fail : stageText(a.stage)}`);
   }
@@ -159,3 +161,55 @@ export function gridCells(grid) {
   for (const k of keys) { const vs = Array.isArray(grid[k]) ? grid[k] : [grid[k]]; cells = cells.flatMap(c => vs.map(v => ({ ...c, [k]: v }))); }
   return cells;
 }
+
+// ── market regime of each trade, from the bar BEFORE entry (known at decision time) ──
+// trend: Kaufman efficiency ratio over 20 bars against its own trailing median (500 bars) — above = «тренд», below = «флэт»
+// volatility: ATR(14) percentile in the trailing 500 bars — < 33 «тихо», > 67 «бурно», else «обычно»
+// session: UTC hour of entry — Азия 0–7, Европа 7–13, США 13–21, вечер 21–24
+export const REGIME_KEYS = { trend: ['тренд', 'флэт'], vol: ['тихо', 'обычно', 'бурно'], sess: ['Азия', 'Европа', 'США', 'вечер'] };
+const W_ER = 20, W_LOOK = 500;
+export function regimeIndex(bars) {
+  if (!bars || bars.length < W_ER + 30) return null;
+  const n = bars.length, t = new Array(n), er = new Float64Array(n).fill(NaN), atr = new Float64Array(n).fill(NaN);
+  let a = null;
+  for (let i = 0; i < n; i++) {
+    const b = bars[i]; t[i] = Math.round((b.openTime ?? b.time * 1000) / 1000);
+    const tr = i ? Math.max(b.high - b.low, Math.abs(b.high - bars[i - 1].close), Math.abs(b.low - bars[i - 1].close)) : b.high - b.low;
+    a = a === null ? tr : (a * 13 + tr) / 14; if (i >= 14) atr[i] = a;
+    if (i >= W_ER) { let path = 0; for (let k = i - W_ER + 1; k <= i; k++) path += Math.abs(bars[k].close - bars[k - 1].close); er[i] = path > 0 ? Math.abs(b.close - bars[i - W_ER].close) / path : 0; }
+  }
+  // trailing rank of x[i] among x[i-W_LOOK..i-1], computed only where asked
+  const rank = (x, i) => { let lo = 0, eq = 0, cnt = 0; for (let k = Math.max(0, i - W_LOOK); k < i; k++) if (Number.isFinite(x[k])) { cnt++; if (x[k] < x[i]) lo++; else if (x[k] === x[i]) eq++; } return cnt >= 50 ? (lo + eq / 2) / cnt : NaN; }; // mid-rank: ties count half
+  const memo = new Map();
+  return et => {
+    let lo = 0, hi = n - 1, k = -1; while (lo <= hi) { const m = (lo + hi) >> 1; if (t[m] <= et) { k = m; lo = m + 1; } else hi = m - 1; }
+    const i = k - 1; // the closed bar before the entry bar
+    const h = new Date(et * 1000).getUTCHours(), sess = h < 7 ? 'Азия' : h < 13 ? 'Европа' : h < 21 ? 'США' : 'вечер';
+    if (i < W_ER + 1) return { sess };
+    if (!memo.has(i)) {
+      const re = Number.isFinite(er[i]) ? rank(er, i) : NaN, ra = Number.isFinite(atr[i]) ? rank(atr, i) : NaN;
+      memo.set(i, { trend: Number.isFinite(re) ? (re >= 0.5 ? 'тренд' : 'флэт') : undefined, vol: Number.isFinite(ra) ? (ra < 1 / 3 ? 'тихо' : ra > 2 / 3 ? 'бурно' : 'обычно') : undefined });
+    }
+    return { ...memo.get(i), sess };
+  };
+}
+// net results by regime: { trend: { тренд: {n, win, pf, net}, … }, vol: …, sess: … }; trades need et and net
+export function byRegime(trades, regimeOf) {
+  if (!regimeOf || !trades || !trades.length) return null;
+  const out = {};
+  for (const [dim, keys] of Object.entries(REGIME_KEYS)) out[dim] = Object.fromEntries(keys.map(k => [k, { n: 0, w: 0, gw: 0, gl: 0, net: 0 }]));
+  for (const tr of trades) {
+    const r = regimeOf(tr.et);
+    for (const dim of Object.keys(REGIME_KEYS)) { const c = r[dim] && out[dim][r[dim]]; if (!c) continue; c.n++; c.net += tr.net; if (tr.net > 0) { c.w++; c.gw += tr.net; } else c.gl -= tr.net; }
+  }
+  for (const dim of Object.keys(out)) for (const k of Object.keys(out[dim])) { const c = out[dim][k]; out[dim][k] = { n: c.n, win: c.n ? +(100 * c.w / c.n).toFixed(1) : null, pf: c.gl > 0 ? +(c.gw / c.gl).toFixed(2) : c.gw > 0 ? 'inf' : null, net: +c.net.toFixed(2) }; }
+  return out;
+}
+// one line for the brief: where the money is made and lost (development data only)
+export function regimeLine(R) {
+  if (!R) return '';
+  const parts = [];
+  for (const [dim, m] of Object.entries(R)) parts.push(Object.entries(m).filter(([, c]) => c.n).map(([k, c]) => `${REGIME_EN[k]} ${c.n}tr net ${c.net} PF ${c.pf ?? '—'}`).join(', '));
+  return parts.filter(Boolean).join(' | ');
+}
+const REGIME_EN = { 'тренд': 'trend', 'флэт': 'range', 'тихо': 'quiet', 'обычно': 'normal-vol', 'бурно': 'volatile', 'Азия': 'Asia', 'Европа': 'Europe', 'США': 'US', 'вечер': 'late' };

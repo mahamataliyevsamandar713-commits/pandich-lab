@@ -7,12 +7,13 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawn } from 'node:child_process';
 import os from 'node:os';
+import crypto from 'node:crypto';
 import { PineTS, Indicator, BaseProvider } from 'pinets';
 import { buildReport, tradeCost, pnlScale, metrics as valMetrics } from './validate.mjs';
-import { baseline as fwBaseline, compare as fwCompare, summarizeForward, RULES as FW_RULES } from './forward.mjs';
+import { baseline as fwBaseline, compare as fwCompare, summarizeForward, RULES as FW_RULES, atrAt, tradeAutopsy, catSummary, regSummary } from './forward.mjs';
 import { makeRepaintTracker, lintRepaint, summarizeRepaint, compareWarmup } from './repaint.mjs';
 import { archiveInstrument, archiveBars, archiveRange } from './history.mjs';
-import { DEV_SHARE, HOLD_MAX, PER_TURN, CRITERIA, PRESETS, GRID_MAX, normCriteria, holdCriteria, splitBars, evaluate, gates, closeness, firstFail, brief, familyOf, guardFails, gridCells } from './search.mjs';
+import { DEV_SHARE, HOLD_MAX, PER_TURN, CRITERIA, PRESETS, GRID_MAX, normCriteria, holdCriteria, splitBars, evaluate, gates, closeness, firstFail, brief, familyOf, guardFails, gridCells, regimeIndex, byRegime } from './search.mjs';
 import { createRequire } from 'node:module';
 const PCore = createRequire(import.meta.url)('./public/profile-core.js'); // Market Profile (shared with the chart)
 
@@ -886,7 +887,7 @@ async function runValidation(job, spec) {
   // inside a research session the deflation counts every idea tested so far + this strategy's own earlier runs outside the session
   const rs = spec.research ? rsLoad(spec.research) : null;
   const before = (rs ? rs.trials + Math.max(0, trialsOf(all, key) - (rs.byTitle[key] || 0)) : trialsOf(all, key)) + Math.max(0, Number(spec.trialsExtra) || 0); // an auto-search adds every attempt it made
-  const report = buildReport({ axes: spec.axes, cells, costs, trialsBefore: before, minTrades: 10,
+  const report = buildReport({ axes: spec.axes, cells, costs, trialsBefore: before, minTrades: 10, regimeOf: regimeIndex(bars), byRegime,
     bars: { from: Math.floor(bars[0].openTime / 1000), to: Math.floor(bars[bars.length - 1].closeTime / 1000), days, ann: annFor(src), capital: capital || 10000, count: bars.length } });
   report.meta = { title: title || pineTitle(code), symbol, interval, src, dataNote: bars.note || '', broker: src === 'mt5' ? (MT5.info?.server || '') : src === 'archive' ? 'архив Dukascopy' : src, baseInputs: base, prevTrials: before, barsRequested: wantBars, ms: Date.now() - job.startedAt, at: new Date().toISOString() };
   prev.trials += job.total; prev.runs = [...(prev.runs || []), { at: report.meta.at, symbol, interval, cells: job.total, verdict: report.verdict.code }].slice(-50);
@@ -901,7 +902,7 @@ const SR = { map: new Map(), running: new Set(), turnSid: new Map() };
 const srSafe = x => String(x || '').replace(/[^a-z0-9]/gi, '').slice(0, 24);
 const srDir = id => path.join(SEARCH_DIR, srSafe(id));
 function srSave(S) {
-  try { fs.mkdirSync(srDir(S.id), { recursive: true }); const { _bars, _dev, _costs, _ctx, _queue, ...rest } = S; fs.writeFileSync(path.join(srDir(S.id), 'search.json'), JSON.stringify(rest)); } catch (e) { console.log(`search: save ${e.message}`); }
+  try { fs.mkdirSync(srDir(S.id), { recursive: true }); const { _bars, _dev, _costs, _ctx, _queue, _regOf, ...rest } = S; fs.writeFileSync(path.join(srDir(S.id), 'search.json'), JSON.stringify(rest)); } catch (e) { console.log(`search: save ${e.message}`); }
 }
 function srLoad(id) {
   id = srSafe(id); if (SR.map.has(id)) return SR.map.get(id);
@@ -919,7 +920,7 @@ function srView(S, full = false) {
   const v = { id: S.id, task: S.task, preset: S.preset || 'normal', base: S.base ? { kind: S.base.kind, name: S.base.name, isStrategy: S.base.isStrategy } : null, trials: S.trials || 0, symbol: S.symbol, interval: S.interval, direction: S.direction, style: S.style, model: S.model, limits: S.limits, criteria: S.criteria, holdCriteria: S.holdCriteria,
     state: S.state, note: S.note || '', stopReason: S.stopReason || '', created: S.created, elapsedMs: srElapsed(S), holdLooks: S.holdLooks, holdMax: HOLD_MAX, devShare: S.devShare, bars: S.bars, broker: S.broker, costsNote: S.costsNote,
     funnel, failBy, turns: S.turns || 0, feed: (S.feed || []).slice(-12) };
-  v.attempts = A.map(a => ({ n: a.n, title: a.title, logic: a.logic, inputs: a.inputs, cellsN: a.cells ? a.cells.length : 1, stage: a.stage, fail: a.fail, score: a.score, dev: a.dev, hold: a.hold, devPass: a.devPass, holdPass: a.holdPass, passed: a.passed, validation: a.validation, error: a.error, at: a.at,
+  v.attempts = A.map(a => ({ n: a.n, title: a.title, logic: a.logic, inputs: a.inputs, cellsN: a.cells ? a.cells.length : 1, stage: a.stage, fail: a.fail, holdTwin: a.holdTwin, score: a.score, dev: a.dev, hold: a.hold, regDev: a.regDev, regHold: a.regHold, devPass: a.devPass, holdPass: a.holdPass, passed: a.passed, validation: a.validation, error: a.error, at: a.at,
     ...(full || a.holdPass ? { eqDev: a.eqDev, eqHold: a.eqHold, gates: a.gates, holdGates: a.holdGates } : {}) }));
   return v;
 }
@@ -928,6 +929,10 @@ const srDown = (eq, n = 160) => { if (eq.length <= n) return eq; const out = [];
 const r2 = (v, d = 2) => (Number.isFinite(v) ? +(+v).toFixed(d) : null);
 const srRound = m => ({ n: m.n, net: +(+m.net).toFixed(2), pf: Number.isFinite(m.pf) ? +m.pf.toFixed(3) : (m.pf === Infinity ? 'inf' : null), ddPct: r2(m.ddPct), sharpe: r2(m.sharpe, 3), win: Number.isFinite(m.win) ? +(m.win * 100).toFixed(1) : null, years: +(+m.years).toFixed(2),
   avgWin: r2(m.avgWin), avgLoss: r2(m.avgLoss), payoff: m.payoff === Infinity ? 'inf' : r2(m.payoff), expectancy: r2(m.expectancy, 3), expR: r2(m.expR, 3), worst: r2(m.worst) });
+// a permission-rule path: //abs/path (POSIX), //c/Users/... on Windows (Claude Code normalises drive paths that way)
+const denyPath = d => { const p = path.resolve(d).replace(/\\/g, '/'); const m = p.match(/^([A-Za-z]):\/(.*)$/); return m ? `//${m[1].toLowerCase()}/${m[2]}` : `/${p}`; };
+// a trade set's fingerprint: entry/exit times and prices to the cent, side and size
+const tradePrint = ts => crypto.createHash('sha1').update(ts.map(t => `${t.et}|${t.xt}|${(+t.ep).toFixed(2)}|${(+t.xp).toFixed(2)}|${t.size}`).join(';')).digest('hex').slice(0, 16);
 const tradesOf = res => res.strategy.closedtrades.filter(t => t.exit_time).map(t => ({ et: t.entry_time, xt: t.exit_time, size: t.size, ep: t.entry_price, xp: t.exit_price, profit: t.profit }));
 
 // bars, the 70/30 split and the costs — once per run (and again after a restart: the split stays at the stored date)
@@ -947,6 +952,7 @@ async function srPrepare(S) {
   }
   S._bars = bars.filter(b => b.openTime / 1000 < S.bars.holdTo);
   S._dev = S._bars.filter(b => b.openTime / 1000 < S.bars.holdFrom);
+  S._regOf = regimeIndex(S._bars); // labels use only bars before each entry, so one index over all bars serves both parts
   S._costs = buildCosts(S._bars, d.suggest);
   S.costsNote = `${S._costs.source}${S._costs.slip ? `, проскальзывание ${S._costs.slip}` : ''}${S._costs.commPct ? `, комиссия ${S._costs.commPct}%` : ''}`;
   S.broker = src === 'mt5' ? (MT5.info?.server || 'MT5') : src === 'archive' ? 'архив котировок' : src;
@@ -986,7 +992,7 @@ async function srAttempt(S, st, code, logic, grid) {
         const gs = gates(ev.val, S.criteria);
         if (S.guards) gs.unshift(...guardFails(ev.trades, S._dev));
         if (wrongDir) gs.unshift({ k: 'dir', ok: false, v: null, need: null, text: `направление: есть сделки ${S.direction === 'long' ? 'в шорт' : 'в лонг'}` });
-        runs.push({ cell, inputs, capital, m: ev.m, eq: ev.eq, gates: gs, score: closeness(gs.filter(g => g.k in CRITERIA)) - (gs.some(g => !g.ok && !(g.k in CRITERIA)) ? 50 : 0), pass: gs.every(g => g.ok) });
+        runs.push({ cell, inputs, capital, m: ev.m, eq: ev.eq, trades: ev.trades, gates: gs, score: closeness(gs.filter(g => g.k in CRITERIA)) - (gs.some(g => !g.ok && !(g.k in CRITERIA)) ? 50 : 0), pass: gs.every(g => g.ok) });
       } catch (e) { runs.push({ cell, inputs, error: String(e.message || e).slice(0, 200), score: -1, pass: false }); }
     }
     const ok = runs.filter(r => !r.error);
@@ -994,6 +1000,7 @@ async function srAttempt(S, st, code, logic, grid) {
     const best = [...ok].sort((x, y) => (y.pass - x.pass) || (y.score - x.score))[0];
     a.inputs = best.cell; a.runInputs = best.inputs; a.capital = best.capital;
     a.dev = srRound(best.m); a.gates = best.gates; a.score = Math.max(0, best.score); a.eqDev = srDown(best.eq);
+    a.regDev = byRegime(best.trades, S._regOf);
     if (cells.length > 1) a.cells = runs.map(r => ({ inputs: r.cell, score: r.score, pass: r.pass, fail: r.error ? 'ошибка' : (firstFail(r.gates) || {}).text || '', win: r.m ? r2(r.m.win * 100, 1) : null, pf: r.m && Number.isFinite(r.m.pf) ? r2(r.m.pf, 2) : null, n: r.m ? r.m.n : 0 }));
     const f = firstFail(a.gates);
     if (f) { a.stage = 'dev-fail'; a.fail = f.text; a.failKey = f.k; }
@@ -1017,13 +1024,23 @@ async function srFinalist(S, a, code) {
   if (rj.state === 'done' && rj.report && ['repaints', 'error'].includes(rj.report.verdict.code)) {
     a.stage = 'repaint'; a.fail = `перерисовка: ${rj.report.verdict.title}`; srFeed(S, `#${a.n}: ${a.fail} — отклонена`); srSave(S); return;
   }
-  if (S.holdLooks >= HOLD_MAX) { a.stage = 'hold-spent'; a.fail = 'отложенные данные израсходованы'; srFeed(S, `#${a.n}: прошла критерии, но отложенные данные уже открывались ${HOLD_MAX} раз`); srSave(S); return; }
-  S.holdLooks++; a.holdLook = S.holdLooks;
+  // the held-out part is scored first and "opened" only if this trade set is new: a copy of an earlier candidate (same trades
+  // to the cent) shows nothing new, so it reuses that result and does not spend one of the HOLD_MAX openings
   const res = await runPine({ code, symbol: S.symbol, interval: S.interval, barsIn: S._bars, inputs: a.runInputs || {} });
   const ev = evaluate(tradesOf(res), { from: S.bars.holdFrom, to: S.bars.holdTo, entryFrom: S.bars.holdFrom, costs: S._costs, days: S._ctx.days, ann: S._ctx.ann, capital: res.strategy.initial_capital || 10000 });
-  a.hold = srRound(ev.m); a.holdGates = gates(ev.val, S.holdCriteria); if (S.guards) a.holdGates.unshift(...guardFails(ev.trades, S._bars)); a.eqHold = srDown(ev.eq);
+  const fp = tradePrint(ev.trades); S.holdPrints = S.holdPrints || {};
+  const twin = S.holdPrints[fp] && S.attempts.find(x => x.n === S.holdPrints[fp] && x.hold);
+  if (twin) {
+    a.hold = twin.hold; a.holdGates = twin.holdGates; a.eqHold = twin.eqHold; a.regHold = twin.regHold; a.holdLook = twin.holdLook; a.holdTwin = twin.n;
+    srFeed(S, `#${a.n}: на отложенных те же сделки, что у #${twin.n} — результат повторён, открытие не тратится`);
+  } else {
+    if (S.holdLooks >= HOLD_MAX) { a.stage = 'hold-spent'; a.fail = 'отложенные данные израсходованы'; srFeed(S, `#${a.n}: прошла критерии, но отложенные данные уже открывались ${HOLD_MAX} раз`); srSave(S); return; }
+    S.holdLooks++; a.holdLook = S.holdLooks; S.holdPrints[fp] = a.n;
+    a.regHold = byRegime(ev.trades, S._regOf);
+    a.hold = srRound(ev.m); a.holdGates = gates(ev.val, S.holdCriteria); if (S.guards) a.holdGates.unshift(...guardFails(ev.trades, S._bars)); a.eqHold = srDown(ev.eq);
+  }
   const f = firstFail(a.holdGates);
-  if (f) { a.stage = 'hold-fail'; a.fail = `отложенные: ${f.text}`; srFeed(S, `#${a.n}: не выдержала отложенные данные (${f.text})`); srSave(S); return; }
+  if (f) { a.stage = 'hold-fail'; a.fail = `отложенные${a.holdTwin ? ` (как #${a.holdTwin})` : ''}: ${f.text}`; srFeed(S, `#${a.n}: не выдержала отложенные данные (${f.text})`); srSave(S); return; }
   a.stage = 'hold-pass'; a.holdPass = true; srFeed(S, `#${a.n}: выдержала отложенные данные → полная проверка (регион, walk-forward, CPCV, Монте-Карло)`); srSave(S);
   // full validation: a small grid around the defaults (±20% of the first two numeric inputs), every attempt of this search in the deflation
   let meta = []; try { meta = new Indicator(code).getInputsMeta(); } catch { /* compiled above */ }
@@ -1476,6 +1493,8 @@ async function startForward(spec) {
   const trades = raw.map(t => ({ ...t, net: t.profit - tradeCost(t, cAt, k) }));
   const from = Math.floor(bars[0].openTime / 1000), last = Math.floor(bars[bars.length - 1].openTime / 1000);
   const base = fwBaseline(trades, from, last, res.strategy.initial_capital || 10000);
+  // how backtest trades went (category shares) — the forward's post-mortem is compared with this
+  { const A = atrAt(bars); const tc = trades.map(x => ({ ...x, ...(tradeAutopsy(x, bars, A) || {}) })); base.cats = catSummary(tc); }
   if (base.n < 10) throw new Error(`В бэктесте всего ${base.n} сделок — сравнивать форвард не с чем. Нужен скрипт, который торгует чаще, или больше истории.`);
   const id = 'f' + Date.now().toString(36);
   const t = { id, name: String(spec.name || res.title || 'Strategy').slice(0, 80), title: res.title, code, inputs, symbol, interval, src, created: Date.now(), state: 'running',
@@ -1501,15 +1520,18 @@ async function forwardStep(t) {
   if (!res.strategy) throw new Error('скрипт не вернул strategy()');
   const all = [...res.strategy.closedtrades, ...(res.strategy.opentrades || [])].filter(x => x.entry_time > t.startBar && !(t.preOpen || []).includes(trKey(x)));
   const byKey = new Map(all.map(x => [trKey(x), x])), cAt = withSpreadAt(t.costs, bars), events = [];
+  const RG = regimeIndex(bars), AT = atrAt(bars);
   for (const x of all) {
     const key = trKey(x); let j = t.journal.find(e => e.key === key);
     if (!j) {
       j = { key, et: x.entry_time, side: x.size > 0 ? 'long' : 'short', size: x.size, ep: x.entry_price, seen: newLast, late: x.entry_time <= prev, gap: gap && x.entry_time < newLast };
+      if (RG) j.reg = RG(x.entry_time); // market regime of the bar before entry
       t.journal.push(j); events.push({ type: 'entry', j });
     }
     if (x.exit_time && !j.xt) {
       Object.assign(j, { xt: x.exit_time, xp: x.exit_price, profit: x.profit, xseen: newLast, lateExit: x.exit_time <= prev });
       j.cost = tradeCost({ et: j.et, xt: j.xt, size: j.size, ep: j.ep, xp: j.xp }, cAt, t.k); j.net = j.profit - j.cost;
+      j.exitId = x.exit_id || ''; Object.assign(j, tradeAutopsy(j, bars, AT) || {}); // MFE / MAE in ATR and the post-mortem category
       if (j.lateExit) j.late = true;
       events.push({ type: 'exit', j });
     }
@@ -1534,7 +1556,7 @@ function fwView(t, full = false) {
   const cmp = fwCompare(t.base, t.journal, t.startBar, t.lastBar, t.rules);
   const v = { id: t.id, name: t.name, title: t.title, symbol: t.symbol, interval: t.interval, src: t.src, broker: t.broker, state: t.state, created: t.created, startBar: t.startBar, lastBar: t.lastBar,
     lastError: t.lastError, telegram: t.telegram, verdict: cmp.verdict, n: cmp.n, open: cmp.open, net: cmp.net, capital: t.base.capital };
-  if (full) Object.assign(v, { inputs: t.inputs, costs: t.costs, rules: t.rules, base: t.base, cmp, journal: t.journal });
+  if (full) { const closed = t.journal.filter(j => j.xt && !j.vanished); Object.assign(v, { inputs: t.inputs, costs: t.costs, rules: t.rules, base: t.base, cmp, journal: t.journal, cats: catSummary(closed), regs: regSummary(closed) }); }
   return v;
 }
 
@@ -2286,6 +2308,9 @@ async function agentTurnClaudeCode(body, emit) {
     // only Pandich Lab's own settings: the user's ~/.claude (personal hooks, deny rules, plugins, CLAUDE.md) must not change Panda's behaviour
     '--setting-sources', 'project,local',
   ];
+  // an auto-search turn must not see quotes or results: the bar caches, the quote archive and the stored searches (held-out
+  // numbers) are closed to the file tools. Read deny rules also cover Grep, Glob, Edit and Write; Bash is limited to `node ql.mjs`.
+  if (body.mode === 'autosearch') args.push('--disallowedTools', `Read(${denyPath(DATA_DIR)}/**)`);
   if (st.ccSession) args.push('--resume', st.ccSession);
 
   emit({ type: 'status', text: 'Думаю…' });
@@ -3385,7 +3410,7 @@ const server = http.createServer(async (req, res) => {
       catch (e) { return sendJSON(res, 200, { ok: false, error: e.message }); }
     }
     // the app's auto-search screen
-    if (req.method === 'GET' && url.pathname === '/api/search') return sendJSON(res, 200, { ok: true, criteria: Object.fromEntries(Object.entries(CRITERIA).map(([k, d]) => [k, { label: d.label, dir: d.dir, def: d.def, step: d.step, hint: d.hint }])), devShare: DEV_SHARE, holdMax: HOLD_MAX, gridMax: GRID_MAX, presets: PRESETS, models: CFG.models, searches: srList().slice(0, 30).map(S => srView(S)) });
+    if (req.method === 'GET' && url.pathname === '/api/search') return sendJSON(res, 200, { ok: true, criteria: Object.fromEntries(Object.entries(CRITERIA).map(([k, d]) => [k, { label: d.label, dir: d.dir, def: d.def, step: d.step, hint: d.hint }])), devShare: DEV_SHARE, holdMax: HOLD_MAX, maxBars: VAL_MAX_BARS, gridMax: GRID_MAX, presets: PRESETS, models: CFG.models, searches: srList().slice(0, 30).map(S => srView(S)) });
     if (req.method === 'POST' && url.pathname === '/api/search/start') {
       if (!localOrigin(req)) return sendJSON(res, 403, { error: 'forbidden origin' });
       if (CFG.backend === 'api') return sendJSON(res, 200, { ok: false, error: 'Автопоиск работает с Claude Code (подписка); в режиме API-ключа он не включён.' });
@@ -3629,6 +3654,12 @@ const server = http.createServer(async (req, res) => {
       }
       if (b.done) { if (b.error) job.error = String(b.error).slice(0, 200); job.done(); }
       return sendJSON(res, 200, { ok: true });
+    }
+    if (CFG.mock && req.method === 'POST' && url.pathname === '/api/debug/forward-rewind') { // test hook (MOCK only): pretend the forward started N bars ago, then step once
+      const b = await readBody(req), t = FW.tests.get(String(b.id)); if (!t) return sendJSON(res, 404, { ok: false, error: 'no test' });
+      const tf = INTERVALS[t.interval] || 60, back = Math.max(10, Number(b.bars) || 300);
+      t.startBar = t.lastBar = t.lastBar - back * tf; t.histFrom = t.startBar - 1500 * tf; t.preOpen = []; t.journal = [];
+      await forwardStep(t); return sendJSON(res, 200, { ok: true, test: fwView(t, true) });
     }
     if (CFG.mock && req.method === 'POST' && url.pathname === '/api/debug/frames') { // test hook (MOCK only): a local file instead of a YouTube download
       const b = await readBody(req); const st = liveFor(b.sid);

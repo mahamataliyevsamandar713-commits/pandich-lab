@@ -2,7 +2,7 @@
 // Statistics checks: node tests/stats/run.mjs
 // MinTRL — reference values from the formula of purgedcv.min_track_record_length (Bailey & López de Prado 2012, eq. 11),
 // plus the inversion property PSR(n*) >= 1 - alpha > PSR(n* - 1).
-import { minTRL, psr } from '../../forward.mjs';
+import { minTRL, psr, atrAt, tradeAutopsy, catSummary, regSummary, summarizeForward, compare, RULES } from '../../forward.mjs';
 import { buildReport } from '../../validate.mjs';
 const rows = [];
 const check = (name, ok, msg) => { rows.push(ok); console.log(`${ok ? '✓' : '✗'} ${name} — ${msg}`); };
@@ -35,6 +35,22 @@ function synth(seed, edge) {
   check('CPCV adds no trials', e.trials === 9 + 5, `trials ${e.trials} = 9 cells + 5 earlier`);
   const g = (e.gates || []).find(x => x.id === 'cpcv');
   check('CPCV gate present and passes on the edge', g && g.status === 'pass', g ? `${g.status}: ${g.value}` : 'no gate');
+}
+// ── forward post-mortem: MFE / MAE in ATR at entry, categories, regimes ──
+{
+  const bars = Array.from({ length: 60 }, (_, i) => ({ openTime: i * 3600e3, open: 100, high: 101, low: 99, close: 100 })); // ATR = 2
+  bars[30].high = 104; bars[40].low = 95; // a 2-ATR swing up at bar 30, a 2.5-ATR dip at bar 40
+  const A = atrAt(bars), H = 3600;
+  const tr = (e, x, ep, xp, size, net) => ({ et: e * H, xt: x * H, ep, xp, size, net });
+  const fast = tradeAutopsy(tr(20, 25, 100.8, 98.5, 1, -2.3), bars, A), give = tradeAutopsy(tr(28, 41, 100, 97, 1, -3), bars, A),
+    keep = tradeAutopsy(tr(29, 31, 100, 103, 1, 3), bars, A), half = tradeAutopsy(tr(29, 33, 100, 101.2, 1, 1.2), bars, A), zero = tradeAutopsy(tr(50, 55, 100, 100.1, 1, -0.05), bars, A), sh = tradeAutopsy(tr(38, 42, 100, 97, -1, 3), bars, A);
+  check('post-mortem: against us at once / was ≥ 1 ATR up then lost / took most of the move / gave back / scratch / a short', fast.cat === 'loss_fast' && give.cat === 'loss_giveback' && give.mfe === 2 && keep.cat === 'win_kept' && half.cat === 'win_giveback' && zero.cat === 'scratch' && sh.cat === 'win_kept' && sh.mfe > 2,
+    [fast, give, keep, half, zero, sh].map(x => `${x.cat} ${x.mfe}/${x.mae}`).join(', '));
+  const J = [{ cat: 'loss_fast', net: -2, reg: { trend: 'флэт', sess: 'Азия' } }, { cat: 'loss_fast', net: -1, reg: { trend: 'флэт', sess: 'США' } }, { cat: 'win_kept', net: 4, reg: { trend: 'тренд', sess: 'США' } }, { cat: 'scratch', net: 0, reg: { trend: 'тренд', sess: 'США' } }];
+  const cs = catSummary(J), rg = regSummary(J);
+  check('post-mortem summary: shares and nets per category, results per regime', cs.find(c => c.k === 'loss_fast').share === 0.5 && cs.find(c => c.k === 'loss_fast').net === -3 && rg.trend['флэт'].net === -3 && rg.sess['США'].n === 3 && rg.sess['США'].w === 1, JSON.stringify(rg.sess));
+  const test = { id: 'f1', name: 'x', symbol: 'XAUUSD', interval: '1h', state: 'running', startBar: 0, base: { n: 50, win: 0.5, avg: 1, dd95: 10, cats: [{ k: 'loss_fast', share: 0.2, n: 10 }] }, journal: J.map((j, i) => ({ ...j, xt: i + 1, et: i })) };
+  check('Panda\'s forward summary has the post-mortem with backtest shares', /post-mortem .*loss_fast 2 \(50% vs 20%\) net -3/.test(summarizeForward(test, compare(test.base, test.journal, 0, 10, RULES))), (summarizeForward(test, compare(test.base, test.journal, 0, 10, RULES)).match(/post-mortem[^\n]*/) || [''])[0]);
 }
 console.log(`\n${rows.filter(Boolean).length}/${rows.length} passed`);
 process.exitCode = rows.every(Boolean) ? 0 : 1;

@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Auto-search: node tests/search/run.mjs — unit checks of search.mjs + a full search driven by a stand-in Claude Code (MOCK data).
 import { spawn } from 'node:child_process'; import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path'; import { fileURLToPath } from 'node:url';
-import { splitBars, evaluate, gates, closeness, holdCriteria, normCriteria, brief, guardFails, gridCells, PRESETS } from '../../search.mjs';
+import { splitBars, evaluate, gates, closeness, holdCriteria, normCriteria, brief, guardFails, gridCells, PRESETS, regimeIndex, byRegime, regimeLine } from '../../search.mjs';
 const HERE = path.dirname(fileURLToPath(import.meta.url)), ROOT = path.resolve(HERE, '..', '..');
 const rows = [], check = (name, ok, msg) => { rows.push(!!ok); console.log(`${ok ? '✓' : '✗'} ${name} — ${msg}`); };
 const wait = ms => new Promise(r => setTimeout(r, ms));
@@ -24,6 +24,8 @@ const wait = ms => new Promise(r => setTimeout(r, ms));
   const S = { id: 'sX', task: 'trend on gold', symbol: 'XAUUSD', interval: '1h', direction: 'both', limits: { minutes: 60, attempts: 40 }, criteria: c, devShare: 0.7, holdLooks: 2, state: 'paused', elapsedMs: 0,
     bars: { devBars: 700, devFrom: sp.devFrom, devTo: sp.devTo }, attempts: [{ n: 1, title: 'Breakout: a', logic: 'x', family: 'breakout', dev: {}, gates: g, score: 93, stage: 'hold-fail' }, { n: 2, title: 'RSI: b', logic: 'y', family: 'rsi', dev: {}, gates: g, score: 50, stage: 'dev-fail', fail: 'PF 1.10 (≥ 1.30)' }] };
   const B = brief(S);
+  S.attempts[0].regDev = { trend: { 'тренд': { n: 30, win: 60, pf: 1.8, net: 40 }, 'флэт': { n: 20, win: 30, pf: 0.6, net: -25 } }, vol: {}, sess: {} };
+  check('brief names where the best attempt earns and loses by regime', /Regimes of #1 .*trend 30tr net 40 PF 1.8, range 20tr net -25 PF 0.6/.test(brief(S)), (brief(S).match(/Regimes of[^\n]*/) || [''])[0].slice(0, 160));
   check('brief: budget, held-out openings, near misses, no held-out numbers', /attempt 3 of 40/.test(B) && /Held-out openings used: 2\/5/.test(B) && /HELD-OUT: FAILED/.test(B) && !/hold\.|holdGates/.test(B), B.split('\n').slice(4, 6).join(' / '));
 }
 
@@ -51,6 +53,19 @@ const wait = ms => new Promise(r => setTimeout(r, ms));
   check('grid 3×4 = 12 sets', gridCells({ a: [1, 2, 3], b: [1, 2, 3, 4] }).length === 12, '12');
 }
 
+// ── market regimes: bar before entry, trailing windows only ──
+{
+  const bars = []; let p = 100;
+  for (let i = 0; i < 1600; i++) { const trend = Math.floor(i / 200) % 2 === 0; const step = trend ? 0.5 : (i % 2 ? 1.2 : -1.2); p += step; const rng = trend ? 0.6 : 1.6 + (i > 1200 ? 6 : 0); bars.push({ openTime: (1700000000 + i * 3600) * 1000, open: p - step, high: p + rng, low: p - rng, close: p }); }
+  const R = regimeIndex(bars), at = i => 1700000000 + i * 3600;
+  const tr = R(at(980)), fl = R(at(780)), wild = R(at(1500)); // segments of 200 bars: even = steady drift, odd = zig-zag
+  check('regimes: steady drift = trend, zig-zag = range, a burst of range = volatile; session by UTC hour', tr.trend === 'тренд' && fl.trend === 'флэт' && wild.vol === 'бурно' && ['Азия', 'Европа', 'США', 'вечер'].includes(tr.sess), `${JSON.stringify(tr)} ${JSON.stringify(fl)} ${JSON.stringify(wild)}`);
+  const changed = bars.map(b => ({ ...b })); for (let i = 790; i < 1600; i++) { changed[i].close += 50; changed[i].high += 80; }
+  check('regimes: a label does not change when later bars change (no look-ahead)', JSON.stringify(regimeIndex(changed)(at(781))) === JSON.stringify(R(at(781))), JSON.stringify(regimeIndex(changed)(at(781))));
+  const T = [{ et: at(780), net: 2 }, { et: at(785), net: -1 }, { et: at(980), net: -3 }], B = byRegime(T, R);
+  check('regimes: results summed per regime', B.trend['флэт'].n === 2 && B.trend['флэт'].net === 1 && B.trend['флэт'].pf === 2 && B.trend['тренд'].net === -3 && /range 2tr net 1/.test(regimeLine(B)), regimeLine(B));
+}
+
 // ── a whole search on MOCK data with a stand-in Claude Code ──
 const home = fs.mkdtempSync(path.join(os.tmpdir(), 'ql-search-')), port = 39500 + Math.floor(Math.random() * 90), log = path.join(home, 'fake.log');
 const srv = spawn(process.execPath, ['server.mjs'], { cwd: ROOT, env: { ...process.env, PORT: String(port), QL_HOME: home, MT5: '0', MOCK: '1', QL_PYTHON: '/bin/false', CLAUDE_BIN: path.join(HERE, 'fake-claude-search.sh'), FAKE_LOG: log }, stdio: 'ignore' });
@@ -68,12 +83,21 @@ try {
   const f = S.funnel, fake = fs.existsSync(log) ? fs.readFileSync(log, 'utf8') : '';
   check('search finished on the attempt budget', S.state === 'done' && S.stopReason === 'attempts' && f.attempts === 8, `${S.state}/${S.stopReason}, attempts ${f.attempts}, turns ${S.turns}`);
   check('charts/history refused inside a search turn', /Auto-search turn: only `node ql.mjs attempt/.test(fake), (fake.split('== context')[1] || '').trim().split('\n')[0].slice(0, 90));
+  const dis = (fake.match(/--disallowedTools (Read\(\S+\))/) || [])[1] || '';
+  check('search turns: the data folder (quotes, stored results) closed to the file tools', dis === `Read(/${path.join(home, 'data')}/**)`, dis || 'no --disallowedTools');
   check(`${3} attempts per turn: the 4th refused`, /3 attempts per turn/.test(fake), (fake.match(/.*attempts per turn.*/) || ['no refusal'])[0].slice(0, 80));
   check('held-out data opened at most 5 times', S.holdLooks === 5 && f.holdSpent >= 1, `openings ${S.holdLooks}, used-up ${f.holdSpent}, held-out pass ${f.holdPass}, fail ${f.holdFail}, repaint ${f.repaint}`);
   const v = S.attempts.find(a => a.validation);
+  check('attempts carry development results by regime', S.attempts.every(a => a.error || (a.regDev && a.regDev.sess)), JSON.stringify(S.attempts[0].regDev && S.attempts[0].regDev.sess));
   check('finalist validated with every attempt in the deflation', v && v.validation.trials >= S.attempts.length, v ? `#${v.n}: ${v.validation.verdict.title}, trials ${v.validation.trials}, CPCV ${v.validation.cpcv ? 'yes' : 'no'}` : 'no finalist');
   const code = await get(`/api/search/${id}/code/1`), rep = v ? await get(`/api/search/${id}/report/${v.n}`) : {};
   check('code and report of an attempt', code.ok && /strategy\(/.test(code.code) && (!v || (rep.ok && rep.report.verdict)), `code ${code.ok}, report ${rep.ok}`);
+  check('validation report has the regime breakdown of the region centre', !v || (rep.report.regimes && rep.report.regimes.trend), v ? Object.keys(rep.report.regimes || {}).join(',') : 'no finalist');
+  // the same trades under three names: the held-out part is opened once, the copies reuse it
+  const tw = await post('/api/search/start', { task: 'twin check', symbol: 'BTCUSDT', interval: '15m', minutes: 30, attempts: 3, stopOnPass: false, telegram: false, bars: 5000, criteria: { pf: 0.01, ddPct: 100000, trades: 5, sharpe: -100, net: '' } });
+  let TW; for (let i = 0; i < 300; i++) { TW = (await get(`/api/search/${tw.search.id}`)).search; if (TW && ['done', 'stopped', 'error', 'limit'].includes(TW.state)) break; await wait(1000); }
+  const twins = TW.attempts.filter(a => a.holdTwin === 1);
+  check('a copy with the same trades does not spend a held-out opening', TW.holdLooks === 1 && twins.length === 2 && JSON.stringify(TW.attempts[1].hold) === JSON.stringify(TW.attempts[0].hold), `openings ${TW.holdLooks}, copies of #1: ${twins.map(a => '#' + a.n).join(', ')}`);
   // variations of the user's indicator, high win rate preset
   const IND = '//@version=6\nindicator("My EMA signal", overlay = true)\nplotshape(ta.crossover(ta.ema(close, 5), ta.ema(close, 20)), style = shape.triangleup)\n';
   const sv = await post('/api/search/start', { task: 'variations of my signal', base: { kind: 'file', name: 'my_signal.pine', code: IND }, preset: 'winrate', criteria: { win: 90, pf: 1.3, net: 0, trades: 5 }, symbol: 'BTCUSDT', interval: '15m', minutes: 30, attempts: 3, stopOnPass: false, telegram: false, bars: 5000 });

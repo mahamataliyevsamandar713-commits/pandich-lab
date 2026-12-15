@@ -480,8 +480,9 @@ body.embed .legend{max-width:85%}
 .st-hint{font-size:12.5px;color:#c9cbd1;background:#24262c;border-radius:8px;padding:7px 9px;line-height:1.5}
 .st-cmd{display:flex;align-items:center;gap:7px;font-size:12px;min-width:0}
 .st-cmd code{flex:1;min-width:0;overflow:auto;white-space:nowrap;background:#121316;border:1px solid var(--line);border-radius:6px;padding:4px 7px;font:12px ui-monospace,Consolas,monospace;color:#e6e7ea}
-.st-kv{display:grid;grid-template-columns:auto 1fr;gap:2px 12px;font-size:12px}
-.st-kv span:nth-child(odd){color:var(--muted)}.st-kv span:nth-child(even){overflow-wrap:anywhere}
+/* a long label (e.g. a blocked command's title) must not squeeze the values: labels take at most 40% and wrap */
+.st-kv{display:grid;grid-template-columns:fit-content(40%) minmax(0,1fr);gap:2px 12px;font-size:12px}
+.st-kv span:nth-child(odd){color:var(--muted);overflow-wrap:break-word}.st-kv span:nth-child(even){overflow-wrap:anywhere;min-width:0}
 .st-note{font-size:12.5px;border-radius:8px;padding:7px 9px}
 .st-note.ok{background:rgba(38,166,154,.1);color:#7fe0b9}.st-note.bad{background:rgba(239,83,80,.1);color:#ff9a97}
 .st-note pre{margin:6px 0 0;max-height:140px;overflow:auto;white-space:pre-wrap;font:11px ui-monospace,Consolas,monospace;color:#c9cbd1}
@@ -1007,6 +1008,7 @@ body.embed .rp-bar .rp-lbl, body.embed .rp-bar .rp-sep{display:none}
 .sr-eq{width:100%;height:70px;margin-top:6px}
 .sr-eq-l{display:flex;justify-content:space-between;font-size:11px;color:var(--muted)}
 .sr-mt{margin-top:6px}
+.sr-reg{margin-top:6px}.sr-reg summary{cursor:pointer;color:var(--muted);font-size:12px}.sr-reg td.pos{color:var(--up,#26a69a)}.sr-reg td.neg{color:var(--down,#ef5350)}
 .sr-card-b{display:flex;gap:6px;margin-top:8px}
 .sr-att td{font-size:12px}
 .sr-open{cursor:pointer}.sr-open:hover{background:var(--panel2)}

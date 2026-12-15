@@ -241,6 +241,7 @@ export function buildReport(inp) {
   rep.mc = monteCarlo(nets, bars.capital);
   const byYear = new Map(); for (const t of c.trades) { const y = new Date(t.xt * 1000).getUTCFullYear(); const o = byYear.get(y) || { year: y, net: 0, n: 0 }; o.net += t.net; o.n++; byYear.set(y, o); }
   rep.years = [...byYear.values()].sort((a, b) => a.year - b.year);
+  if (typeof inp.regimeOf === 'function') rep.regimes = inp.byRegime(c.trades, inp.regimeOf); // results of the region's centre by market regime (bar before entry)
   const sorted = [...nets].sort((a, b) => b - a);
   rep.concentration = { top5: sorted.slice(0, 5).reduce((s, x) => s + x, 0), netWithoutTop5: nets.reduce((s, x) => s + x, 0) - sorted.slice(0, 5).reduce((s, x) => s + x, 0) };
   return finish(rep, c, inp);
