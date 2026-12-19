@@ -144,6 +144,7 @@ async function loadBars() {
     if (!r.ok || !j.bars) throw new Error(j.error || 'нет данных');
     S.bars = j.bars;
     if (j.interval) S.interval = j.interval;
+    chart.applyOptions({ timeScale: { secondsVisible: /s$/.test(S.interval) } }); // seconds charts show hh:mm:ss
     S.srcLabel = j.srcLabel || '';
     setVolumeData();
     applyCandles();
@@ -191,7 +192,7 @@ const QLHub = EMBED ? null : (() => {
   };
 })();
 const hub = () => { try { return EMBED ? window.parent.QLHub : QLHub; } catch { return null; } };
-let streamOn = false, rerunTimer = null, lastTickAt = 0;
+let streamOn = false, rerunTimer = null, lastTickAt = 0, liveRunAt = 0;
 // network errors carry raw URLs and server replies — the toolbar shows a short phrase, the full text goes to the tooltip and the log
 function shortErr(e) { return /HTTP|fetch failed|ECONN|ETIMEDOUT|ENOTFOUND|EAI_AGAIN|timeout|aborted/i.test(String(e)) ? 'нет связи с источником, повторяю…' : String(e).slice(0, 60); }
 function updateStatus(extra, full) {
@@ -215,7 +216,10 @@ function startStream() {
     for (const b of m.bars) appended = applyLiveBar(b) || appended;
     lastTickAt = Date.now();
     updateStatus();
-    if (appended || m.newBar) { clearTimeout(rerunTimer); rerunTimer = setTimeout(() => runAll(), 300); } // indicators recompute on bar close
+    if (appended || m.newBar) { // indicators recompute on bar close; on seconds charts at most every 2 s (a bar closes every second)
+      if (/s$/.test(tf)) { if (!rerunTimer) rerunTimer = setTimeout(() => { rerunTimer = null; liveRunAt = Date.now(); runAll(); }, Math.max(300, 2000 - (Date.now() - liveRunAt))); }
+      else { clearTimeout(rerunTimer); rerunTimer = setTimeout(() => { rerunTimer = null; runAll(); }, 300); }
+    }
   }, err => updateStatus('поток: ' + shortErr(err), String(err)));
 }
 window.addEventListener('pagehide', stopStream);

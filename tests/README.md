@@ -36,3 +36,8 @@ A stand-in MT5 bridge (`fake-bridge.mjs`, same line protocol as `mt5bridge.py`) 
 
 ## Forward post-mortem — `node tests/forward/run.mjs`
 MOCK data: a paper forward starts (backtest trades already sorted into post-mortem categories); a test hook pretends it started 400 bars ago and steps once — every closed trade carries MFE / MAE in ATR, its category and exit id, every trade the regime of the bar before entry, the view sums the categories and the regimes.
+
+## Seconds timeframes — `node tests/seconds/run.mjs`, `python3 tests/seconds/ui.py`, `python3 tests/seconds/bridge_secbars.py`
+- `bridge_secbars.py`: the bridge's `secbars` on a stand-in MetaTrader5 module — ticks (one out of order, one without Bid) → 1-second Bid bars with tick count and the widest spread; no ticks → empty arrays; unknown symbol → NOSYM.
+- `run.mjs`: the stand-in bridge (`tests/broker/fake-bridge.mjs`, server UTC+2, 1.2 days of ticks, none in every 7th second) — 30s / 1S / 60s→1m accepted, 7s / 90s refused; 1s bars in UTC with no bar for seconds without ticks; a 30s bar equals its 1-second bars; walking back day by day stops at the start of the tick history without an error; finished days come from the disk cache; the live stream updates several times a second; Pine on 5s (`timeframe.in_seconds()`, `timeframe.isseconds`, `request.security("30S")`); Binance 5s from native 1s klines (needs the internet).
+- `ui.py`: the «Секунды» group in the timeframe menu, 30s with seconds on the time axis, typed 15s opens and 7s is refused, a 1s chart keeps moving live, back to 1h hides seconds.

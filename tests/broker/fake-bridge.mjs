@@ -29,6 +29,18 @@ function handle(q) {
     }
     case 'info': { const s = a.syms.find(x => x[0] === q.symbol); return s ? ok({ name: s[0], digits: 2, point: 0.01, spread: 20 }) : err('NOSYM ' + q.symbol); }
     case 'ticks': return ok((q.symbols || []).map(n => a.syms.find(x => x[0] === n)).filter(Boolean).map(s => ({ name: s[0], bid: s[2], ask: s[2] + 0.2, last: 0, time: Math.floor(Date.now() / 1000) + a.off })));
+    case 'secbars': { // 1-second Bid bars; tick history starts FAKE_TICK_DAYS days back; no ticks in seconds where t % 7 = 3
+      const s = a.syms.find(x => x[0] === q.symbol); if (!s) return err('NOSYM ' + q.symbol);
+      if (process.env.FAKE_LOG) fs.appendFileSync(process.env.FAKE_LOG, `secbars ${q.from} ${q.to}\n`);
+      const now = Math.floor(Date.now() / 1000) + a.off, start = now - Number(process.env.FAKE_TICK_DAYS || 10) * 86400;
+      const r = { t: [], o: [], h: [], l: [], c: [], n: [], sp: [] };
+      for (let t = Math.max(q.from, start); t < Math.min(q.to, now + 1); t++) {
+        if (t % 7 === 3) continue;
+        const p = s[2] + Math.sin(t / 97) * s[2] * 0.001, o = p - 0.05 * Math.cos(t);
+        r.t.push(t); r.o.push(+o.toFixed(2)); r.c.push(+p.toFixed(2)); r.h.push(+(Math.max(o, p) + 0.1).toFixed(2)); r.l.push(+(Math.min(o, p) - 0.1).toFixed(2)); r.n.push(1 + (t % 4)); r.sp.push(0.2 + (t % 3) / 10);
+      }
+      return ok(r);
+    }
     default: return err('unknown ' + q.cmd);
   }
 }

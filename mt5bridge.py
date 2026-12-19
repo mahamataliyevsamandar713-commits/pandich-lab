@@ -7,6 +7,8 @@ Protocol: one JSON object per line on stdin  -> one JSON object per line on stdo
   {"id": 4, "cmd": "info", "symbol": "XAUUSD"}
   {"id": 5, "cmd": "find", "terms": ["NAS", "NAS100", "USTEC"], "limit": 20}  -> all broker symbols matching (not only Market Watch)
   {"id": 6, "cmd": "account"}  -> {server, login, company, connected}: the account the terminal is on now
+  {"id": 7, "cmd": "secbars", "symbol": "XAUUSD", "from": 1765000000, "to": 1765086400}
+      -> 1-second Bid bars built from the terminal's ticks (seconds in the terminal clock): t, o, h, l, c, n (ticks), sp (max spread)
 Times are returned exactly as MT5 gives them (trade-server time, seconds); the Node side
 converts to UTC with the detected offset. This script never sends trade requests.
 """
@@ -176,6 +178,44 @@ def handle(req):
             "t": r["time"].tolist(), "o": r["open"].tolist(), "h": r["high"].tolist(), "l": r["low"].tolist(),
             "c": r["close"].tolist(), "tv": r["tick_volume"].tolist(), "rv": r["real_volume"].tolist(),
             "sp": r["spread"].tolist(), "pt": mt5.symbol_info(sym).point,
+        })
+    if cmd == "secbars":  # every tick between two times → 1-second Bid bars (charts on 1s…30s timeframes)
+        sym = req["symbol"]
+        if mt5.symbol_info(sym) is None:
+            return err(i, "NOSYM %s" % sym)
+        mt5.symbol_select(sym, True)
+        f = datetime.fromtimestamp(int(req["from"]), tz=timezone.utc)
+        t = datetime.fromtimestamp(int(req["to"]), tz=timezone.utc)
+        r = None
+        for k in range(3):  # the terminal may still be downloading tick history: an empty first answer is retried
+            r = mt5.copy_ticks_range(sym, f, t, mt5.COPY_TICKS_ALL)
+            if r is not None and len(r) > 0:
+                break
+            if not req.get("retry", True):
+                break
+            time.sleep(0.4)
+        empty = {"t": [], "o": [], "h": [], "l": [], "c": [], "n": [], "sp": []}
+        if r is None:
+            return err(i, "no ticks for %s: %s" % (sym, mt5.last_error()))
+        if len(r) == 0:
+            return ok(i, empty)
+        import numpy as np
+        bid, ask, ms = r["bid"], r["ask"], r["time_msc"].astype(np.int64)
+        m = bid > 0
+        bid, ask, ms = bid[m], ask[m], ms[m]
+        if len(bid) == 0:
+            return ok(i, empty)
+        order = np.argsort(ms, kind="stable")  # ticks come in time order; sort anyway so a bar never mixes seconds
+        bid, ask, ms = bid[order], ask[order], ms[order]
+        sec = ms // 1000
+        idx = np.flatnonzero(np.r_[True, sec[1:] != sec[:-1]])
+        last = np.r_[idx[1:] - 1, len(bid) - 1]
+        d = mt5.symbol_info(sym).digits
+        spread = np.where(ask > 0, ask - bid, 0.0)
+        return ok(i, {
+            "t": sec[idx].tolist(), "o": np.round(bid[idx], d).tolist(), "h": np.round(np.maximum.reduceat(bid, idx), d).tolist(),
+            "l": np.round(np.minimum.reduceat(bid, idx), d).tolist(), "c": np.round(bid[last], d).tolist(),
+            "n": np.diff(np.r_[idx, len(bid)]).tolist(), "sp": np.round(np.maximum.reduceat(spread, idx), d).tolist(),
         })
     return err(i, "unknown cmd %s" % cmd)
 

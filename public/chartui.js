@@ -12,13 +12,14 @@ const closeAll = except => { for (const id of ['tfPop', 'ctypePop', 'scalePop', 
 document.addEventListener('click', e => { if (e.target.isConnected && !e.target.closest('.tb-dd')) closeAll(); });
 
 // ───────── timeframe ─────────
-// same grammar as the server: <n><unit>, unit m|h|d|w|M (bare number = minutes)
+// same grammar as the server: <n><unit>, unit s|m|h|d|w|M (bare number = minutes; seconds: 1–30 dividing a minute)
 function normTf(x) {
-  const m = /^\s*(\d*)\s*(m|min|h|H|d|D|w|W|M)?\s*$/.exec(String(x || ''));
+  const m = /^\s*(\d*)\s*(s|S|sec|m|min|h|H|d|D|w|W|M)?\s*$/.exec(String(x || ''));
   if (!m || (!m[1] && !m[2])) return null;
   let n = m[1] ? parseInt(m[1], 10) : 1, u = m[2] || 'm';
-  if (u === 'min') u = 'm'; else if (u === 'H') u = 'h'; else if (u === 'D') u = 'd'; else if (u === 'W') u = 'w';
+  if (u === 'min') u = 'm'; else if (u === 'H') u = 'h'; else if (u === 'D') u = 'd'; else if (u === 'W') u = 'w'; else if (u === 'S' || u === 'sec') u = 's';
   if (!(n > 0)) return null;
+  if (u === 's') { if (n % 60 === 0) { n /= 60; u = 'm'; } else if (n > 60 || 60 % n) return null; else return `${n}s`; }
   if (u === 'm' && n % 60 === 0 && n < 1440) { n /= 60; u = 'h'; }
   if (u === 'm' && n === 1440) { n = 1; u = 'd'; }
   if (u === 'h' && n % 24 === 0) { n /= 24; u = 'd'; }
@@ -28,14 +29,14 @@ function normTf(x) {
   return `${n}${u}`;
 }
 const tfLabel = t => { const n = parseInt(t, 10), u = t.slice(-1); return u === 'd' ? `${n}D` : u === 'w' ? `${n}W` : u === 'M' ? `${n}M` : t; };
-const TF_GROUPS = [['Минуты', ['1m', '3m', '5m', '15m', '30m']], ['Часы', ['1h', '2h', '4h']], ['Дни и больше', ['1d', '1w', '1M']]];
+const TF_GROUPS = [['Секунды', ['1s', '2s', '3s', '5s', '10s', '15s', '30s']], ['Минуты', ['1m', '3m', '5m', '15m', '30m']], ['Часы', ['1h', '2h', '4h']], ['Дни и больше', ['1d', '1w', '1M']]];
 function renderTfPop(prefill) {
   const recent = (store.get('ql.tf.recent', []) || []).filter(t => normTf(t));
   const pop = $('tfPop');
-  pop.innerHTML = `<div class="tf-in"><svg viewBox="0 0 18 18" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.4"><circle cx="9" cy="9" r="7"/><path d="M9 5v4l3 2"/></svg><input id="tfInput" placeholder="Введите любой таймфрейм: 22m, 3h, 2D" spellcheck="false" autocomplete="off"></div>` +
+  pop.innerHTML = `<div class="tf-in"><svg viewBox="0 0 18 18" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.4"><circle cx="9" cy="9" r="7"/><path d="M9 5v4l3 2"/></svg><input id="tfInput" placeholder="Введите любой таймфрейм: 30s, 22m, 3h, 2D" spellcheck="false" autocomplete="off"></div>` +
     (recent.length ? `<div class="tf-h">Недавние</div><div class="tf-row">${recent.map(t => `<button data-tf="${t}" class="${t === S.interval ? 'on' : ''}">${tfLabel(t)}</button>`).join('')}</div>` : '') +
     TF_GROUPS.map(([h, list]) => `<div class="tf-h">${h}</div><div class="tf-row">${list.map(t => `<button data-tf="${t}" class="${t === S.interval ? 'on' : ''}">${tfLabel(t)}</button>`).join('')}</div>`).join('') +
-    `<div class="tf-foot"><span><kbd>↵</kbd> открыть</span><span>число без буквы = минуты, D/W/M = дни/недели/месяцы</span></div>`;
+    `<div class="tf-foot"><span><kbd>↵</kbd> открыть</span><span>число без буквы = минуты, s = секунды, D/W/M = дни/недели/месяцы</span></div>`;
   pop.querySelectorAll('[data-tf]').forEach(b => b.onclick = () => chooseTf(b.dataset.tf));
   const inp = $('tfInput');
   inp.value = prefill || '';

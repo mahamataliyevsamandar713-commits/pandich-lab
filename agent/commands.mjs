@@ -7,7 +7,7 @@ export const COMMANDS = [
     summary: 'what is on the active chart: symbol, TF, last price, ATR, daily stats, swings, indicators, user drawings, Market Profile levels, last 120 bars (UTC). Run it first for any question about "my chart".' },
   { name: 'bars', group: 'Chart', usage: 'bars <tf> [n] [SYMBOL]',
     summary: 'OHLCV CSV of another timeframe or symbol (n ≤ 500) — multi-timeframe analysis.',
-    details: 'tf: 1m,3m,5m,15m,30m,1h,2h,4h,1d,1w,1M. Without SYMBOL — the chart\'s symbol. Bar times are UTC.' },
+    details: 'tf: 1s,2s,3s,5s,10s,15s,30s,1m,3m,5m,15m,30m,1h,2h,4h,1d,1w,1M. Seconds: MT5 builds them from the terminal\'s ticks (Bid; volume = tick count), Binance has native 1s. Without SYMBOL — the chart\'s symbol. Bar times are UTC.' },
   { name: 'chart', group: 'Chart', usage: 'chart <SYMBOL> <tf>',
     summary: 'switch the active chart (MT5 symbols with the broker suffix, e.g. XAUUSDm, or Binance BTCUSDT). It changes the user\'s screen — say where the chart is now.' },
   { name: 'draw', group: 'Chart', usage: "draw '<json>' | draw --file work/draw.json",

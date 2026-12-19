@@ -58,7 +58,7 @@ async function plan(text, info, src = {}) {
     if (g.dataset.name === 'preset') { const P = (c.presets || {})[b.dataset.v]; if (P) { setCrit(P.criteria); lockCrit(P.locked || []); } box.querySelector('.sr-wr').classList.toggle('hidden', b.dataset.v !== 'winrate'); }
   }));
   // history span and the held-out trade minimum, updated as the numbers change
-  const tfSec = (x => { const m = String(x).match(/^(\d+)([mhdwM]?)$/); if (!m) return 3600; const k = { '': 60, m: 60, h: 3600, d: 86400, w: 604800, M: 2592000 }[m[2]]; return +m[1] * k; })(tf);
+  const tfSec = (x => { const m = String(x).match(/^(\d+)([smhdwM]?)$/); if (!m) return 3600; const k = { '': 60, s: 1, m: 60, h: 3600, d: 86400, w: 604800, M: 2592000 }[m[2]]; return +m[1] * k; })(tf);
   const allWeek = /USDT$|BTC|ETH/i.test(sym); // crypto trades 24/7, the rest ~5 × 23 h a week
   const spanTxt = bars => { const sec = bars * tfSec, wk = sec / (allWeek ? 7 * 86400 : 5 * 23 * 3600), d = sec / (allWeek ? 86400 : 23 * 3600); return wk >= 8 ? `≈ ${(wk / 4.35).toFixed(wk >= 44 ? 0 : 1)} ${T('мес.')}` : wk >= 1.5 ? `≈ ${wk.toFixed(1)} ${T('нед.')}` : `≈ ${d.toFixed(1)} ${T('торг. дн.')}`; };
   const hint = () => {

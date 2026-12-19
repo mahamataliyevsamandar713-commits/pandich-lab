@@ -132,11 +132,12 @@ window.QL_I18N_DICT = {
 
   // ── chart UI (timeframes, types, scale, search)
   "Минуты": ["Minutes", "Daqiqalar"],
+  "Секунды": ["Seconds", "Soniyalar"],
   "Часы": ["Hours", "Soatlar"],
   "Дни и больше": ["Days and more", "Kunlar va undan ko'p"],
   "Недавние": ["Recent", "Oxirgilar"],
   "открыть": ["open", "ochish"],
-  "число без буквы = минуты, D/W/M = дни/недели/месяцы": ["a number without a letter = minutes, D/W/M = days/weeks/months", "harfsiz raqam = daqiqalar, D/W/M = kun/hafta/oy"],
+  "число без буквы = минуты, s = секунды, D/W/M = дни/недели/месяцы": ["a number without a letter = minutes, s = seconds, D/W/M = days/weeks/months", "harfsiz raqam = daqiqalar, s = soniyalar, D/W/M = kun/hafta/oy"],
   "Свечи": ["Candles", "Shamlar"],
   "Полые свечи": ["Hollow candles", "Ichi bo'sh shamlar"],
   "Бары": ["Bars", "Barlar"],
@@ -771,7 +772,7 @@ window.QL_I18N_DICT = {
   "{0} · MOCK-данные": ["{0} · MOCK data", "{0} · MOCK ma'lumotlar"],
   "MT5: недоступен — доступны только крипто-символы Binance": ["MT5: unavailable — only Binance crypto symbols are available", "MT5: mavjud emas — faqat Binance kripto belgilari mavjud"],
   "{0}\nShift+клик — открыть рядом с остальными": ["{0}\nShift+click — open next to the others", "{0}\nShift+bosish — boshqalar yonida ochish"],
-  "Введите любой таймфрейм: 22m, 3h, 2D": ["Type any timeframe: 22m, 3h, 2D", "Istalgan taymfreymni kiriting: 22m, 3h, 2D"],
+  "Введите любой таймфрейм: 30s, 22m, 3h, 2D": ["Type any timeframe: 30s, 22m, 3h, 2D", "Istalgan taymfreymni kiriting: 30s, 22m, 3h, 2D"],
   "Название, напр. «Золото M5–H4»": ["Name, e.g. \"Gold M5–H4\"", "Nomi, masalan «Oltin M5–H4»"],
   "Поиск": ["Search", "Qidiruv"],
   "Поиск инструмента…": ["Search tools…", "Vositani qidirish…"],

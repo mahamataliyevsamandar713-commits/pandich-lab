@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { spawn } from 'node:child_process';
 import os from 'node:os';
 import crypto from 'node:crypto';
+import zlib from 'node:zlib';
 import { PineTS, Indicator, BaseProvider } from 'pinets';
 import { buildReport, tradeCost, pnlScale, metrics as valMetrics } from './validate.mjs';
 import { baseline as fwBaseline, compare as fwCompare, summarizeForward, RULES as FW_RULES, atrAt, tradeAutopsy, catSummary, regSummary } from './forward.mjs';
@@ -82,7 +83,7 @@ const CFG = {
   pythonCmd: process.env.QL_PYTHON || '',          // e.g. "py -3" or full path to python.exe; auto-detect if empty
   mt5Path: process.env.MT5_PATH || '',             // optional terminal64.exe path (only if several terminals)
   mt5UtcOffsetHours: null,                         // force server-time offset (hours); null = auto-detect
-  livePollMs: { mt5: 1000, binance: 2000 },
+  livePollMs: { mt5: 1000, binance: 2000, mt5Sec: 250, binanceSec: 1000 }, // seconds charts: new ticks every 250 ms
 };
 // Try to load key/model from config.json (optional, not required)
 try {
@@ -100,17 +101,19 @@ fs.mkdirSync(path.join(HOME, 'agent', 'work'), { recursive: true });
 fs.mkdirSync(CFG.scriptsDir, { recursive: true });
 fs.mkdirSync(CFG.scriptsDir, { recursive: true });
 
-// ── Timeframes: any "<n><unit>" — m (minutes), h (hours), d (days), w (weeks), M (months). Bare number = minutes.
-// Canonical form: 15m, 3h, 2d, 1w, 1M. Native ones come straight from the source, the rest are aggregated.
+// ── Timeframes: any "<n><unit>" — s (seconds: 1–30, dividing a minute), m (minutes), h (hours), d (days), w (weeks), M (months).
+// Bare number = minutes. Canonical form: 30s, 15m, 3h, 2d, 1w, 1M. Native ones come straight from the source, the rest are aggregated;
+// seconds on MT5 are built from the terminal's ticks.
 const TF_PRESETS = ['1m', '5m', '15m', '30m', '1h', '4h', '1d', '1w', '1M'];
-const UNIT_SEC = { m: 60, h: 3600, d: 86400, w: 604800, M: 2592000 };
+const UNIT_SEC = { s: 1, m: 60, h: 3600, d: 86400, w: 604800, M: 2592000 };
 function normTf(x) {
   if (x === undefined || x === null) return null;
-  const m = /^\s*(\d*)\s*(m|min|h|H|d|D|w|W|M)?\s*$/.exec(String(x));
+  const m = /^\s*(\d*)\s*(s|S|sec|m|min|h|H|d|D|w|W|M)?\s*$/.exec(String(x));
   if (!m || (!m[1] && !m[2])) return null;
   let n = m[1] ? parseInt(m[1], 10) : 1, u = m[2] || 'm';
-  if (u === 'min') u = 'm'; else if (u === 'H') u = 'h'; else if (u === 'D') u = 'd'; else if (u === 'W') u = 'w';
+  if (u === 'min') u = 'm'; else if (u === 'H') u = 'h'; else if (u === 'D') u = 'd'; else if (u === 'W') u = 'w'; else if (u === 'S' || u === 'sec') u = 's';
   if (!(n > 0) || n > 100000) return null;
+  if (u === 's') { if (n % 60 === 0) { n /= 60; u = 'm'; } else if (n > 60 || 60 % n) return null; else return `${n}s`; }
   if (u === 'm' && n % 60 === 0 && n < 1440) { n /= 60; u = 'h'; }
   if (u === 'm' && n === 1440) { n = 1; u = 'd'; }
   if (u === 'h' && n % 24 === 0) { n /= 24; u = 'd'; }
@@ -119,11 +122,13 @@ function normTf(x) {
   if (sec < 60 || sec > 12 * UNIT_SEC.M) return null;
   return `${n}${u}`;
 }
+const isSecTf = tf => typeof tf === 'string' && tf.endsWith('s');
 function tfSec(x) { const t = normTf(x); return t ? parseInt(t, 10) * UNIT_SEC[t.slice(-1)] : undefined; }
 function intToPine(x) { const t = normTf(x); if (!t) return undefined; const n = parseInt(t, 10), u = t.slice(-1);
-  return u === 'm' ? String(n) : u === 'h' ? String(n * 60) : (n === 1 ? '' : String(n)) + ({ d: 'D', w: 'W', M: 'M' }[u]); }
+  return u === 's' ? `${n}S` : u === 'm' ? String(n) : u === 'h' ? String(n * 60) : (n === 1 ? '' : String(n)) + ({ d: 'D', w: 'W', M: 'M' }[u]); }
 function pineToInt(x) { const s = String(x).trim();
   if (/^\d+$/.test(s)) return normTf(s + 'm');
+  const sm = /^(\d*)S$/.exec(s); if (sm) return normTf((sm[1] || '1') + 's');
   const m = /^(\d*)([DWM])$/.exec(s); if (m) return normTf((m[1] || '1') + ({ D: 'd', W: 'w', M: 'M' }[m[2]]));
   return undefined; }
 // Back-compat lookups used across the file: INTERVALS[tf] → seconds, PINE_TF[tf] → Pine tf, PINE2INT[pine] → tf
@@ -132,7 +137,7 @@ const PINE_TF = new Proxy({}, { get: (_, k) => typeof k === 'string' ? intToPine
 const PINE2INT = new Proxy({}, { get: (_, k) => typeof k === 'string' ? pineToInt(k) : undefined });
 const NATIVE = {
   mt5: new Set(['1m', '2m', '3m', '4m', '5m', '6m', '10m', '12m', '15m', '20m', '30m', '1h', '2h', '3h', '4h', '6h', '8h', '12h', '1d', '1w', '1M']),
-  binance: new Set(['1m', '3m', '5m', '15m', '30m', '1h', '2h', '4h', '6h', '8h', '12h', '1d', '3d', '1w', '1M']),
+  binance: new Set(['1s', '1m', '3m', '5m', '15m', '30m', '1h', '2h', '4h', '6h', '8h', '12h', '1d', '3d', '1w', '1M']),
 };
 // pick the largest native timeframe that divides the requested one
 function planTf(src, tf) {
@@ -417,6 +422,56 @@ async function fetchMT5(symbol, interval, count) {
   return out;
 }
 
+// ── seconds timeframes on MT5: 1-second Bid bars from the terminal's ticks, one terminal-clock day per bridge call.
+// Finished days are cached on disk (gzip, per broker server) — they never change; today is always read fresh.
+const SEC_DAY = 86400, SEC_MAX_DAYS = 120;
+const fsSafe = x => String(x || '').replace(/[^\w.-]+/g, '_').slice(0, 60) || '_';
+async function mt5Real(symbol) { // the broker's real name, resolved the same way as for bars (XAUUSD → XAUUSDm…)
+  let real = MT5.symbols.get(symbol)?.name || MT5.alias.get(symbol);
+  if (!real) { await fetchMT5(symbol, '1m', 2); real = MT5.symbols.get(symbol)?.name || MT5.alias.get(symbol) || symbol; }
+  return real;
+}
+async function secDay(real, day, termNow) {
+  const from = day * SEC_DAY, to = Math.min(from + SEC_DAY, termNow + 2), past = from + SEC_DAY < termNow - 600;
+  const dir = path.join(DATA_DIR, 'ticks', fsSafe(MT5.info?.server || 'mt5'), fsSafe(real)), file = path.join(dir, new Date(from * 1000).toISOString().slice(0, 10) + '.json.gz');
+  if (past) { try { return JSON.parse(zlib.gunzipSync(fs.readFileSync(file))); } catch { /* not cached yet */ } }
+  const x = await mt5Call('secbars', { symbol: real, from, to, retry: past }, 180000);
+  // an empty weekday may only mean the terminal has not downloaded it yet → cached only when it has ticks (or it is a Saturday)
+  if (past && (x.t.length || new Date(from * 1000).getUTCDay() === 6)) { try { fs.mkdirSync(dir, { recursive: true }); fs.writeFileSync(file, zlib.gzipSync(JSON.stringify(x))); } catch { /* disk full / read-only: works without the cache */ } }
+  return x;
+}
+// 1-second arrays (terminal clock) → bars of tf in UTC; volume = tick count, spread = the widest Ask − Bid in the bar (price units)
+function secToBars(x, tf, off) {
+  const S = tfSec(tf), out = []; let b = null;
+  for (let i = 0; i < x.t.length; i++) {
+    const k = Math.floor((x.t[i] - off) / S) * S * 1000;
+    if (!b || b.openTime !== k) { b && out.push(b); b = { openTime: k, open: x.o[i], high: x.h[i], low: x.l[i], close: x.c[i], volume: x.n[i], closeTime: k + S * 1000 - 1, spread: x.sp[i] }; }
+    else { if (x.h[i] > b.high) b.high = x.h[i]; if (x.l[i] < b.low) b.low = x.l[i]; b.close = x.c[i]; b.volume += x.n[i]; if (x.sp[i] > b.spread) b.spread = x.sp[i]; }
+  }
+  b && out.push(b);
+  return out;
+}
+async function fetchMT5Seconds(symbol, tf, limit) {
+  if (!MT5.ready && !(await startMT5())) throw new Error(`MT5 недоступен: ${MT5.error || 'bridge not started'}`);
+  const real = await mt5Real(symbol), off = MT5.offset || 0, termNow = Math.floor(Date.now() / 1000) + off;
+  const parts = []; let n = 0, empty = 0, days = 0;
+  // walk back day by day until there are enough bars; 5 empty days in a row = the start of the terminal's tick history
+  for (let day = Math.floor(termNow / SEC_DAY); n < limit && empty < 5 && days < SEC_MAX_DAYS; day--, days++) {
+    const x = await secDay(real, day, termNow);
+    if (x.t.length) { const b = secToBars(x, tf, off); parts.unshift(b); n += b.length; empty = 0; } else empty++;
+  }
+  const out = parts.flat();
+  if (!out.length) throw new Error(`MT5 не отдал тики ${real}: тиковая история терминала пуста`);
+  return out.slice(-limit);
+}
+// live: re-read the ticks from the start of the last known bar (and the one before it, for late ticks)
+async function mt5SecTail(symbol, tf, lastOpenMs) {
+  const real = await mt5Real(symbol), off = MT5.offset || 0, S = tfSec(tf), nowT = Math.floor(Date.now() / 1000) + off;
+  const from = lastOpenMs ? Math.floor(lastOpenMs / 1000) + off - S : nowT - 2 * S;
+  const x = await mt5Call('secbars', { symbol: real, from, to: nowT + 2, retry: false }, 20000);
+  return secToBars(x, tf, off).slice(-3);
+}
+
 // ───────────────────────── MARKET DATA ─────────────────────────
 const barCache = new Map(); // key → {ts, bars}
 
@@ -490,9 +545,10 @@ async function fetchNative(src, symbol, tf, limit) {
   return src === 'mock' ? mockBars(symbol, tf, limit) : src === 'mt5' ? fetchMT5(symbol, tf, limit) : fetchBinance(symbol, tf, limit);
 }
 async function fetchAny(src, symbol, tf, limit) {
+  if (src === 'mt5' && isSecTf(tf)) return fetchMT5Seconds(symbol, tf, limit);
   const plan = planTf(src, tf);
   if (plan.native) return fetchNative(src, symbol, tf, limit);
-  const cap = src === 'mt5' ? 30000 : 10000;
+  const cap = src === 'mt5' ? 30000 : isSecTf(tf) ? 60000 : 10000; // Binance seconds come from 1s bars, 1000 per request
   const baseCount = Math.min(cap, Math.ceil(limit * plan.ratio + plan.ratio * 2));
   const base = await fetchNative(src, symbol, plan.base, baseCount);
   return aggregate(base, tf).slice(-limit);
@@ -526,10 +582,12 @@ async function pollStream(key) {
     let tail;
     if (src === 'mock') { const last = (await getBars(symbol, interval, 50)).slice(-1)[0]; const c = last.close * (1 + (Math.random() - 0.5) * 0.0008); tail = [{ ...last, close: c, high: Math.max(last.high, c), low: Math.min(last.low, c) }]; }
     else {
-      const plan = planTf(src, interval);
-      tail = plan.native ? await fetchNative(src, symbol, interval, 3)
+      const plan = src === 'mt5' && isSecTf(interval) ? null : planTf(src, interval);
+      tail = !plan ? await mt5SecTail(symbol, interval, st.lastOpen)
+        : plan.native ? await fetchNative(src, symbol, interval, 3)
         : aggregate(await fetchNative(src, symbol, plan.base, Math.ceil(plan.ratio * 2) + 2), interval).slice(-2);
     }
+    if (!tail.length) return; // no new ticks since the last poll
     mergeTail(symbol, interval, tail);
     const newBar = st.lastOpen !== null && tail[tail.length - 1].openTime > st.lastOpen;
     st.lastOpen = tail[tail.length - 1].openTime;
@@ -546,7 +604,7 @@ function subscribe(symbol, interval, sink) {
   const key = `${symbol}|${interval}`;
   let st = streams.get(key);
   if (!st) {
-    const ms = sourceFor(symbol) === 'mt5' ? CFG.livePollMs.mt5 : CFG.livePollMs.binance;
+    const mt = sourceFor(symbol) === 'mt5', ms = isSecTf(interval) ? (mt ? CFG.livePollMs.mt5Sec : CFG.livePollMs.binanceSec) : mt ? CFG.livePollMs.mt5 : CFG.livePollMs.binance;
     st = { clients: new Set(), busy: false, lastOpen: null, errors: 0 };
     st.timer = setInterval(() => pollStream(key), ms);
     streams.set(key, st);
@@ -1149,7 +1207,7 @@ const HJOBS = new Map();
 // brokerBars: what MT5 gave (for the price-scale check and the broker's median spread); returns null when the archive can't do better
 async function deepBars(symbol, interval, want, brokerBars, onStatus, budgetMs = 240000) {
   const real = (MT5.symbols.get(String(symbol).toUpperCase()) || {}).name || symbol, ai = archiveInstrument(real);
-  if (!ai) return null;
+  if (!ai || isSecTf(interval)) return null; // the archive has minute candles: no seconds
   const have = brokerBars ? brokerBars.length : 0;
   const ref = have ? brokerBars[have - 1].close : NaN;
   const bars = await archiveBars({ ...ai, tfSec: INTERVALS[interval] || 60, want, cacheDir: HIST_DIR, ref, budgetMs,
@@ -1301,6 +1359,7 @@ async function fetchRange(r, tf, fromMs, toMs, ref) {
     throw new Error('Binance не отдал свечи за этот период');
   }
   const real = (MT5.symbols.get(r.symbol) || {}).name || r.name || r.symbol;
+  if (r.src === 'mt5' && isSecTf(tf)) throw new Error('секундные таймфреймы MT5 — только по тикам терминала (с начала его тиковой истории)');
   if (r.src === 'mt5') {
     try {
       const off = MT5.offset || 0, x = await mt5Call('range', { symbol: real, tf, from: Math.floor(fromMs / 1000) + off, to: Math.ceil(toMs / 1000) + off }, 60000);
