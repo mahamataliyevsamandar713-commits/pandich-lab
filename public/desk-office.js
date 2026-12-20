@@ -233,6 +233,7 @@
 
     function bubble(a, text) {
       const b = bubbles[a]; if (!b) return;
+      if (window.QLI18n) text = window.QLI18n.t(text); // the desk speaks Russian; show the bubble in the interface language
       b.textContent = text.length > 120 ? text.slice(0, 118) + '…' : text;
       b.classList.remove('hidden'); b.classList.remove('dk-fade'); void b.offsetWidth; b.classList.add('dk-pop');
       clearTimeout(b._t); b._t = setTimeout(() => { b.classList.add('dk-fade'); setTimeout(() => b.classList.add('hidden'), 400); }, 7000);

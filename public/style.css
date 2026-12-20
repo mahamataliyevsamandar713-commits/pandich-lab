@@ -1223,6 +1223,8 @@ body:not(.embed) .toolbar{container-type:inline-size;container-name:ws}
 .dk-jmain{flex:none;background:none;border:none;padding:0}
 .dk-jmain .dk-setups{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:10px;max-height:none;overflow:visible}
 .dk-jmain .dk-su{background:var(--panel);border-radius:10px;padding:10px 12px}
-@media (max-width:1250px){.dk-team{grid-template-columns:repeat(4,minmax(0,1fr))}.dk-stats{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.dk-main{container-type:inline-size;container-name:dkmain}
+@container dkmain (max-width:900px){.dk-team{grid-template-columns:repeat(4,minmax(0,1fr))}}
+@container dkmain (max-width:620px){.dk-stats{grid-template-columns:repeat(2,minmax(0,1fr))}}
 /* the pixel office is drawn for a dark room: keep the dark tokens inside it in the light theme too (speech bubbles, labels, wall screen) */
 .dk-stage{--bg:#0D0F12;--panel:#14171C;--panel2:#1B1F26;--panel3:#232830;--sunk:#0A0C0F;--line:#262B34;--line2:#343A45;--text:#E8EAED;--muted:#9AA1AC;--faint:#6B7280;--accent:#E8EAED;--green:#26a69a;--red:#ef5350;--ok:#3ddc84;--bad:#ff8a87;--warn:#ffca28}

@@ -219,7 +219,7 @@
   const PIPE = ['scanner', 'analyst', 'calendar', 'news', 'risk', 'treasurer', 'chief', 'executor'];
   function team() {
     const ag = (view && view.agents) || {};
-    $('dkTeam').innerHTML = PIPE.map(a => { const x = ag[a] || {}; return `<button class="dk-tile s-${x.state || 'none'}" data-a="${a}" style="--c:${OF.ACC[a]}" title="${esc(x.text || '')}"><i></i><b>${OF.NAMES[a]}</b><span data-noi18n>${esc(x.text || '—')}</span></button>`; }).join('');
+    $('dkTeam').innerHTML = PIPE.map(a => { const x = ag[a] || {}; return `<button class="dk-tile s-${x.state || 'none'}" data-a="${a}" style="--c:${OF.ACC[a]}" title="${esc(x.text ? T(x.text) : '')}"><i></i><b>${OF.NAMES[a]}</b><span data-noi18n>${esc(x.text ? T(x.text) : '—')}</span></button>`; }).join('');
     $('dkTeam').querySelectorAll('.dk-tile').forEach(el => el.onclick = () => { filter = el.dataset.a; filt.value = filter; $('dkRaw').open = true; renderLog(); $('dkRaw').scrollIntoView({ block: 'nearest' }); });
   }
   function spark(curve, start) {

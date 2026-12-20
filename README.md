@@ -2,12 +2,12 @@
 
 # 🐼 Pandich Lab
 
-### An AI lab for traders
+### The AI lab for traders: say it in words, see it on the chart, find out if it really works.
 
-Describe a strategy in plain words — the AI writes Pine Script® v6, draws it on a live chart<br>and an honest validator tells you whether it has a real edge. Free, open source, runs on your own PC.
+Panda (Claude) writes Pine Script® v6 and draws it on a live chart · an honest validator tells you whether the backtest is real or curve-fitted · a team of panda agents paper-trades your strategy.<br>**Free, open source, runs on your own PC.**
 
-[![Release](https://img.shields.io/github/v/release/pandich93/pandich-lab?label=download&color=2962ff)](https://github.com/pandich93/pandich-lab/releases/latest)
-[![Stars](https://img.shields.io/github/stars/pandich93/pandich-lab?style=flat&color=f5a524)](https://github.com/pandich93/pandich-lab/stargazers)
+[![Release](https://img.shields.io/github/v/release/pandich93/pandich-lab?label=download&color=f0b429)](https://github.com/pandich93/pandich-lab/releases/latest)
+[![Stars](https://img.shields.io/github/stars/pandich93/pandich-lab?style=flat&color=f0b429)](https://github.com/pandich93/pandich-lab/stargazers)
 [![License](https://img.shields.io/badge/license-AGPL--3.0-26a69a)](LICENSE)
 ![Platforms](https://img.shields.io/badge/platform-Windows%20%7C%20macOS-555)
 
@@ -15,20 +15,48 @@ Describe a strategy in plain words — the AI writes Pine Script® v6, draws it 
 
 **English** · [Русский](README.ru.md) · [O'zbekcha](README.uz.md)
 
-![Pandich Lab: first-run tour and an honest strategy check on real BTCUSDT 1h data](docs/img/demo_en.gif)
+![Pandich Lab: ask Panda for an indicator, it appears on the chart; the Desk's panda team trades a strategy on a paper account; light theme](docs/img/demo_en.gif)
 
-<sub>First-run tour and an honest check of the example strategy on real BTCUSDT 1h data from Binance. Its verdict: no significant edge.</sub>
+<sub>One message to Panda → the indicator is on the chart → the Desk's eight pandas trade a strategy on a paper account → light theme. Recorded on built-in demo data.</sub>
+
+⭐ **Like it? Star the repo.** Stars are how other traders find a free tool like this.
 
 </div>
 
-## Why Pandich Lab
+## What you can do with it
 
-- **From idea to chart in one message.** Tell Panda (Claude) what you want; it writes Pine Script v6, runs it on your chart, reads its own errors and fixes them. The code pastes straight into TradingView.
-- **Backtests that don't lie to you.** Many "profitable" strategies are just curve-fitted. Pandich Lab looks for a stable region of parameters instead of the best cell, corrects for the number of trials (deflated Sharpe), checks out-of-sample (walk-forward), runs Monte Carlo and charges the broker's real per-bar spread. You get a plain verdict before you risk money.
-- **A real charting workstation.** Custom timeframes, 38 drawing tools, Market Profile, volume profile, anchored VWAP, multi-chart, Bar Replay with paper trading, alerts to Telegram.
-- **Local and open.** Runs on your machine; your scripts and data never leave it. AGPL-3.0.
+### 💬 Describe an idea — Panda builds it
 
-⭐ **If Pandich Lab is useful to you, star the repo** — it helps other traders find it.
+Write what you want the way you would tell a friend. Panda writes Pine Script v6, runs it on your chart, reads its own errors and fixes them, then explains what it drew. The code pastes straight into TradingView. Panda can also start from a screenshot or a YouTube video of a strategy.
+
+![Panda wrote an EMA 20/50 indicator with trend shading and crossover labels and ran it on the XAUUSD chart](docs/img/chart_en.jpg)
+
+### 🔬 Find out if the backtest is real
+
+Most "profitable" strategies are curve-fitted. The validator does not pick the best cell of a parameter grid: it scores the stable region around it, corrects for the number of trials (deflated Sharpe), checks out-of-sample (walk-forward, CPCV/PBO), runs Monte Carlo and charges the broker's spread bar by bar. You get a plain verdict before you risk money.
+
+![Validation report: the strategy shows an 86% win rate on demo data, and the validator flags it as too good to be true and overfit](docs/img/check_en.jpg)
+
+<sub>On demo data this strategy wins 86% of trades. The validator doesn't buy it: "too good — look for a bug", and the parameter choice is overfit (PBO 87%).</sub>
+
+### 🐼 Let the Desk trade it — on paper
+
+Give the Desk a strategy and a list of markets. Eight panda agents run every signal through a pipeline: the Scanner finds it, the Analyst compares the market regime with the backtest, the Calendar pauses around high-impact news, the Risk manager and the Treasurer size the position, the Chief decides, the Executor places it. Rules trade, not the AI. Paper account, Telegram signals or an **MT5 demo** account — real accounts are refused.
+
+![The Desk: account numbers, the eight agents with their latest word, the pixel office with the market on the wall screen](docs/img/desk_en.jpg)
+
+| Every signal as a card: what each panda said, the decision, the result in R | Dark and light themes |
+|---|---|
+| ![Setups](docs/img/setups_en.jpg) | ![Light theme](docs/img/light_en.jpg) |
+
+## Why not just ask a chatbot for Pine code?
+
+| | A chatbot | Pandich Lab |
+|---|---|---|
+| Does the code compile? | You find out in TradingView | It runs on the chart right away; Panda reads the errors and fixes them |
+| Does it look into the future or repaint? | Nobody checks | Repaint check; Bar Replay shows scripts only the bars revealed so far |
+| Is the backtest real? | The best-looking settings | Stable region, deflated Sharpe, walk-forward, Monte Carlo, real spread |
+| What next? | Copy, paste, hope | Paper forward test, then the Desk trades it on paper or an MT5 demo |
 
 ## What you need
 
@@ -36,14 +64,11 @@ Describe a strategy in plain words — the AI writes Pine Script® v6, draws it 
 |---|---|---|
 | Charts, drawing tools, Market Profile, volume profile, VWAP | ✅ | — |
 | Indicator library, Pine editor, strategy tester, **honest validation** | ✅ | — |
+| The **Desk** on a paper account | ✅ | — |
 | The **Panda** AI chat (writes indicators and strategies) | — | a Claude Pro/Max subscription or an Anthropic API key |
-| Your broker's quotes | — | MetaTrader 5, Windows only (otherwise Binance) |
+| Your broker's quotes, the Desk on an MT5 demo account | — | MetaTrader 5, Windows only (otherwise Binance) |
 
 Windows 10/11 (x64) or macOS 12+. No admin rights needed.
-
-| Pine editor with live results | Bar Replay with paper trading |
-|---|---|
-| ![Pine editor](docs/img/editor.jpg) | ![Bar Replay](docs/img/replay.jpg) |
 
 ## Install in 3 steps
 
@@ -55,9 +80,10 @@ Windows 10/11 (x64) or macOS 12+. No admin rights needed.
 
 The app updates itself. Interface: English, Русский, O'zbekcha. All versions are in [Releases](../../releases).
 
-## 🤖 Install with an AI agent
+<details>
+<summary><b>🤖 Install with an AI agent</b> (Claude Code, Codex CLI, Gemini CLI, Cursor…)</summary>
 
-Have an AI coding agent on your computer (Claude Code, Codex CLI, Gemini CLI, Cursor…)? Copy this prompt into it. It downloads the official release, verifies it, installs it and checks that it runs, asking you before each step. Details: [docs/AI_INSTALL.md](docs/AI_INSTALL.md).
+Copy this prompt into your AI coding agent. It downloads the official release, verifies it, installs it and checks that it runs, asking you before each step. Details: [docs/AI_INSTALL.md](docs/AI_INSTALL.md).
 
 ```text
 Install the open-source desktop app "Pandich Lab" on this computer for me.
@@ -112,25 +138,20 @@ From source (Linux, or if I prefer not to use the installer)
   Open http://localhost:3777 . The server listens on 127.0.0.1 only; never expose it to a network.
 ```
 
-## Features
+</details>
 
-Pandich Lab is a local app: an AI chat called **Panda** (Claude) on the left, a live chart on the right.
+## All features
 
-- **Describe an idea in plain words.** Panda writes Pine Script v6, runs it on the current chart through [PineTS](https://www.npmjs.com/package/pinets), reads the errors, fixes them and draws the result. You can paste the code into TradingView.
-- **Validate a strategy honestly before risking money.** Not "the best parameters" but the stable region of the grid and its average; a correction for the number of trials (deflated Sharpe); out-of-sample walk-forward; Monte Carlo; the broker's per-bar spread and slippage. The result is a plain verdict: "no significant edge", "needs more checks" or "forward-test on demo".
-- **Research mode.** Ask Panda to test several ideas in a row — each goes through the same honest check and the results are collected in one summary.
-- **Strategy from a YouTube video.** Paste a link. Panda reads the transcript and looks at key frames, writes a rule card (what the author said, what Panda had to assume), builds the strategy with the author's markup on the chart and runs the full check.
-- **Checks beyond the backtest:**
-  - *Author's examples* — the trades shown in the video are found on the chart and compared with what the strategy actually does at those moments.
-  - *Portability* — the same rules on other symbols and timeframes: does the result survive outside the market they were tuned on?
-  - *Repaint check* — does the script change its past signals or draw markup after the fact?
-  - *Paper forward test* — frozen inputs run on every closed bar; the journal is compared with the backtest.
-
-Features:
-
+- **Panda, the AI assistant** (Claude):
+  - writes and fixes Pine Script v6 and runs it on the chart through [PineTS](https://www.npmjs.com/package/pinets);
+  - **strategy from a YouTube video** — reads the transcript and key frames, writes a rule card (what the author said, what had to be assumed), builds the strategy with the author's markup and checks it;
+  - **research** — tests several ideas in a row through the same honest check and collects the verdicts;
+  - **auto-search** — writes and rewrites strategies for hours (or variations of your own indicator) while the app scores every attempt on held-out data.
+- **Honest validation:** parameter-grid region instead of the best cell, deflated Sharpe with trial counting, anchored walk-forward, CPCV/PBO, Monte Carlo, the broker's per-bar spread and slippage, market regimes per trade (trend/range, volatility, session). Extra checks: the video author's own examples, portability to other symbols and timeframes, repaint check, paper forward test with a post-mortem of every trade.
+- **The Desk:** eight panda agents run your strategy on several markets; regime-aware analyst, news-calendar pause, optional headline mood via Claude, per-trade risk, position and daily limits; paper account, Telegram signals or an MT5 demo account (real accounts are refused by the bridge); a no-code rule builder for strategies.
 - **Chart:**
-  - any timeframe, including custom ones (22m, 90m, 2D);
-  - 10 chart types, log and percent scales;
+  - any timeframe, from 1-second bars to custom ones like 22m, 90m, 2D;
+  - 10 chart types, log and percent scales, dark and light themes;
   - 38 drawing tools, including volume profile (range and anchored) and anchored VWAP;
   - Market Profile (TPO): POC, value area, initial balance, naked POCs.
 - **Multi-chart** with up to 8 panes, synced symbol, interval, crosshair and time.
@@ -139,27 +160,26 @@ Features:
 - **Watchlist & alerts:** quotes and price alerts on a level cross (a line on the chart, a notification and Telegram).
 - **Watch mode:** the server evaluates `alert()` and `alertcondition()` on every closed bar and notifies Telegram or the browser, even with the tab closed.
 - **History:** every Panda chat and validation report is saved — search, continue a chat, export to Markdown.
-- **Library:** 23 built-in indicators and strategies, indicator templates, saved screen layouts.
-- **Data:**
-  - crypto from Binance via its public data mirror;
-  - optionally your own MetaTrader 5 account (Windows only, read-only quotes).
+- **Library:** 24 built-in indicators and strategies, indicator templates, saved screen layouts.
+- **Data:** crypto from Binance via its public data mirror; optionally your own MetaTrader 5 account (Windows only).
 
 ## How the AI works
 
 Panda runs on **your own** Claude:
 
 - **By default** through a local [Claude Code](https://docs.claude.com/en/docs/claude-code/overview) signed in to your Claude subscription. Usage counts against that plan's limits.
-- **Or** with your own Anthropic API key: **⚙ Settings** → Claude card → **Own API key**. The key stays on your computer; usage is billed to your Anthropic account.
+- **Or** with your own Anthropic API key: **Settings** (the gear at the bottom of the left rail) → Claude card → **Own API key**. The key stays on your computer; usage is billed to your Anthropic account.
 - You choose the sign-in method; the app does not disable any of Claude Code's sign-in methods.
 
-The project ships no credentials; every user brings their own.
+The project ships no credentials; every user brings their own. Claude writes strategies and reads headlines; it never decides a trade.
 
 ## FAQ
 
-- **Is it free?** Yes: charts, the library, the tester and honest strategy validation are free and need no account. The only paid part is your own Claude for the Panda chat (a Pro/Max subscription or an API key). Pandich Lab charges nothing for it and never sees your account.
-- **Is it a trading bot?** No. It never places orders and does not trade on your account — MetaTrader 5 is used for reading quotes only.
+- **Is it free?** Yes: charts, the library, the tester, honest validation and the Desk on paper are free and need no account. The only paid part is your own Claude for the Panda chat (a Pro/Max subscription or an API key). Pandich Lab charges nothing for it and never sees your account.
+- **Will it trade my money?** No. The Desk trades a paper account, sends Telegram signals or places orders on an **MT5 demo** account; the MetaTrader bridge refuses real accounts. Everything else only reads quotes.
 - **The check says "no significant edge". Is that a bug?** Most likely not: that's how most social-media strategies end. That's the point — learn it on history, not on your deposit.
 - **Can I use it without Claude?** Yes, everything except the chat.
+- **Where is my data?** Only on your computer. The server listens on 127.0.0.1 and is not open to the network.
 
 ## Install from source
 
@@ -190,11 +210,11 @@ Your data stays in `data/` and `scripts/`, both git-ignored.
 
 ## Interface language
 
-Russian, Uzbek (O'zbekcha) and English. Pick it in the first-run wizard or in **⚙ Settings** → **App**. Panda replies in the interface language.
+Russian, Uzbek (O'zbekcha) and English. Pick it in the first-run wizard or in **Settings** → **App**. Panda replies in the interface language.
 
 ## Troubleshooting connections
 
-Click **⚙ Settings** in the top-right corner. It shows the status of Claude Code (Panda), MetaTrader 5, Binance, the internet and Telegram. Each problem comes with a plain-language fix and one-click actions: test Panda, sign in to Claude, install Claude Code, reconnect MT5, install the Python module. The dot on the Settings button shows the overall state: green means all good, yellow a warning, red a problem.
+Click the **gear at the bottom of the left rail**. It shows the status of Claude Code (Panda), MetaTrader 5, Binance, the internet and Telegram. Each problem comes with a plain-language fix and one-click actions: test Panda, sign in to Claude, install Claude Code, reconnect MT5, install the Python module. The dot on the gear shows the overall state: green means all good, yellow a warning, red a problem.
 
 Still stuck? Click **Copy diagnostics** and paste the report into an [Issue](https://github.com/pandich93/pandich-lab/issues). The home path, user name, tokens and account number are masked in the report.
 
@@ -205,8 +225,11 @@ Still stuck? Click **Copy diagnostics** and paste the report into an [Issue](htt
 
 ## Disclaimer
 
-For research and education only. **Not financial advice.** Indicators, signals, replays and backtests can be wrong. Trading involves risk of loss.
+For research and education only. **Not financial advice.** Indicators, signals, replays, backtests and the Desk can be wrong. Trading involves risk of loss.
 
+## Contributing
+
+Bug reports, ideas and pull requests are welcome — see [CONTRIBUTING.md](CONTRIBUTING.md). If Pandich Lab saved you from a bad strategy, a ⭐ helps the next trader find it.
 
 ## License
 
