@@ -48,6 +48,7 @@
           "repaint.mjs",
           "forward.mjs",
           "search.mjs",
+          "desk.mjs",
           "history.mjs",
           "lzma.mjs",
           "mt5bridge.py",
