@@ -1836,4 +1836,11 @@ window.QL_I18N_DICT = {
   "в позиции": ["in position", "pozitsiyada"],
   "риск": ["risk", "risk"],
   "Сетапов пока нет: Сканер ждёт сигнал стратегии на закрытии бара.": ["No setups yet: the Scanner waits for the strategy's signal at a bar close.", "Hozircha setap yo'q: Skaner bar yopilishida strategiya signalini kutmoqda."],
+  "Библиотека": ["Library", "Kutubxona"],
+  "Разделы": ["Sections", "Bo'limlar"],
+  "Спросить Panda": ["Ask Panda", "Panda'dan so'rash"],
+  "Тема: светлая / тёмная": ["Theme: light / dark", "Mavzu: yorug' / qorong'i"],
+  "Показать или скрыть Panda (Ctrl+\\)": ["Show or hide Panda (Ctrl+\\)", "Panda'ni ko'rsatish yoki yashirish (Ctrl+\\)"],
+  "Открыто": ["Open", "Ochiq"],
+  "винрейт": ["win rate", "yutuq ulushi"],
 };

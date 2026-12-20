@@ -53,15 +53,17 @@
     </div>
     <div class="dk-body" id="dkBody">
       <div class="dk-main">
+        <div class="dk-stats" id="dkStats"></div>
+        <div class="dk-team" id="dkTeam"></div>
         <div id="dkOffice" class="dk-stage"></div>
         <div class="dk-mk" id="dkMk"></div>
+        <div class="dk-card dk-jcard dk-jmain"><div class="dk-ch"><b>Сетапы</b><span class="spacer"></span><span class="muted dk-small" id="dkSuN" data-noi18n></span></div><div id="dkSetups" class="dk-setups"></div>
+          <details class="dk-cl" id="dkRaw"><summary>Каждый шаг деска</summary><div class="dk-ch"><span class="spacer"></span><select id="dkFilt" class="dk-filt"></select></div><div id="dkLog" class="dk-log"></div></details></div>
       </div>
       <aside class="dk-side">
         <div class="dk-card" id="dkAcc"></div>
         <div class="dk-card"><div class="dk-ch"><b>Позиции</b><span class="spacer"></span><span class="muted" id="dkPosN" data-noi18n></span></div><div id="dkPos"></div></div>
         <div class="dk-card"><div class="dk-ch"><b>Новости</b><span class="spacer"></span><button class="dk-mini" id="dkNewsRef" title="Обновить календарь, ленты и оценку настроения">↻</button></div><div id="dkNews"></div></div>
-        <div class="dk-card dk-jcard"><div class="dk-ch"><b>Сетапы</b><span class="spacer"></span><span class="muted dk-small" id="dkSuN" data-noi18n></span></div><div id="dkSetups" class="dk-setups"></div>
-          <details class="dk-cl" id="dkRaw"><summary>Каждый шаг деска</summary><div class="dk-ch"><span class="spacer"></span><select id="dkFilt" class="dk-filt"></select></div><div id="dkLog" class="dk-log"></div></details></div>
       </aside>
     </div>`;
   document.body.appendChild(panel);
@@ -144,7 +146,7 @@
     const r = await api(`/api/desk/${cur}`);
     if (!r.ok) { if (/нет такого/.test(r.error || '')) { cur = null; await loadList(); render(); } return; }
     view = r.desk;
-    head(); acc(); positions(); news(); setups(); renderLog(); markets();
+    head(); acc(); stats(); team(); positions(); news(); setups(); renderLog(); markets();
     if (office) { office.setAgents(view.agents); office.setBoard(view); }
   }
   function connect() {
@@ -153,12 +155,13 @@
     es.addEventListener('step', e => {
       const ev = JSON.parse(e.data);
       if (office) office.step(ev);
+      if (view && ev.agent && !ev.quiet) { view.agents = view.agents || {}; view.agents[ev.agent] = { state: ev.state, text: ev.text, t: ev.t }; team(); }
       if (!ev.quiet && view) { view.log.push(ev); if (view.log.length > 400) view.log.shift(); if ($('dkRaw').open) renderLog(); if (ev.sid) later(); }
     });
     es.addEventListener('state', e => {
       const v = JSON.parse(e.data); if (!view || v.id !== view.id) return;
       Object.assign(view, { state: v.state, equity: v.equity, balance: v.balance, day: v.day, stats: v.stats, open: v.open, lastError: v.lastError });
-      head(); acc(); if (office) office.setBoard(view);
+      head(); acc(); stats(); if (office) office.setBoard(view);
     });
     es.addEventListener('trade', e => { const x = JSON.parse(e.data); if (office) office.trade(x.kind, x.trade); later(); });
   }
@@ -200,6 +203,24 @@
         <span>${T('Входов сегодня')}</span><b data-noi18n>${d.trades ?? 0} / ${v.cfg ? v.cfg.risk.maxTradesDay : '—'}</b>
         <span>${T('Риск на сделку')}</span><b data-noi18n>${v.cfg ? v.cfg.risk.riskPct + '%' : '—'}</b>
       </div>${v.mode === 'mt5demo' && v.magic ? `<div class="muted dk-small" data-noi18n>magic ${v.magic}</div>` : ''}`;
+  }
+  // four numbers on top: account, today, open positions, trades
+  function stats() {
+    const v = view, st = v.stats || {}, d = v.day || {}, r = v.cfg ? v.cfg.risk : null;
+    const dayPct = Number.isFinite(d.pnl) && d.startEq > 0 ? d.pnl / d.startEq * 100 : null;
+    const cell = (l, val, sub, cls = '') => `<div class="dk-stat"><span class="muted">${l}</span><b class="${cls}" data-noi18n>${val}</b><span class="muted dk-small">${sub}</span></div>`;
+    $('dkStats').innerHTML =
+      cell(T(v.mode === 'mt5demo' ? 'Эквити демо-счёта' : 'Счёт'), `${f2(v.equity)} <small>USD</small>`, `${T('Старт')} <span data-noi18n>${f2(v.start)}</span>`) +
+      cell(T('Сегодня'), dayPct !== null ? `${dayPct >= 0 ? '+' : ''}${dayPct.toFixed(2)}%` : money(d.pnl), d.halted ? T('дневной стоп') : `${T('Входов сегодня')} <span data-noi18n>${d.trades ?? 0}${r ? ' / ' + r.maxTradesDay : ''}</span>`, d.pnl > 0 ? 'pos' : d.pnl < 0 ? 'neg' : '') +
+      cell(T('Открыто'), `${(v.positions || []).length}${r ? ' / ' + r.maxOpen : ''}`, r ? `${T('Риск на сделку')} <span data-noi18n>${r.riskPct}%</span>` : '') +
+      cell(T('Сделок'), String(st.n ?? 0), `PF <span data-noi18n>${st.pf ?? '—'}</span>${st.win !== null && st.win !== undefined ? ` · ${T('винрейт')} <span data-noi18n>${st.win}%</span>` : ''}`);
+  }
+  // the pipeline as a row of tiles: what each panda said last
+  const PIPE = ['scanner', 'analyst', 'calendar', 'news', 'risk', 'treasurer', 'chief', 'executor'];
+  function team() {
+    const ag = (view && view.agents) || {};
+    $('dkTeam').innerHTML = PIPE.map(a => { const x = ag[a] || {}; return `<button class="dk-tile s-${x.state || 'none'}" data-a="${a}" style="--c:${OF.ACC[a]}" title="${esc(x.text || '')}"><i></i><b>${OF.NAMES[a]}</b><span data-noi18n>${esc(x.text || '—')}</span></button>`; }).join('');
+    $('dkTeam').querySelectorAll('.dk-tile').forEach(el => el.onclick = () => { filter = el.dataset.a; filt.value = filter; $('dkRaw').open = true; renderLog(); $('dkRaw').scrollIntoView({ block: 'nearest' }); });
   }
   function spark(curve, start) {
     if (!curve || curve.length < 2) return '';

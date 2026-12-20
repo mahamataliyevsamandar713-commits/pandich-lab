@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Pandich Lab</title>
 <link rel="icon" href="data:,">
+<script>try{document.documentElement.dataset.theme=localStorage.getItem("ql.theme")==="light"?"light":"dark"}catch(e){}</script>
 <link rel="stylesheet" href="/style.css">
 </head>
 <body>
@@ -17,7 +18,7 @@
 </header>
 
 <main class="layout">
-  <!-- ───────── Left: AI chat ───────── -->
+  <!-- ───────── AI chat (shown on the right: .chat{order:3}) ───────── -->
   <aside class="chat empty" id="chatPanel">
     <div class="chat-rail" id="chatRail" title="Открыть Panda (Ctrl+\)">
       <button class="icon-btn rail-open" id="chatExpandBtn" aria-label="Открыть Panda"><svg class="panda-ic" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><circle cx="5.6" cy="6" r="3" fill="currentColor"/><circle cx="18.4" cy="6" r="3" fill="currentColor"/><circle cx="12" cy="13" r="8.4" fill="var(--panel)" stroke="currentColor" stroke-width="1.6"/><ellipse cx="8.7" cy="12.3" rx="1.9" ry="2.6" transform="rotate(-28 8.7 12.3)" fill="currentColor"/><ellipse cx="15.3" cy="12.3" rx="1.9" ry="2.6" transform="rotate(28 15.3 12.3)" fill="currentColor"/><ellipse cx="12" cy="16.4" rx="1.4" ry="1" fill="currentColor"/></svg></button>
@@ -70,7 +71,7 @@
     <input type="file" id="filePine" accept=".pine,.txt,.pinescript" hidden>
   </aside>
 
-  <!-- ───────── Right: chart ───────── -->
+  <!-- ───────── chart ───────── -->
   <section class="workspace">
     <div class="toolbar">
       <button class="tb-sym" id="symBtn" title="Поиск символа (или начни печатать букву на графике)"><svg viewBox="0 0 18 18" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><circle cx="8" cy="8" r="5.5"/><path d="M12.2 12.2L16 16"/></svg><b id="symTxt">—</b></button>
@@ -109,6 +110,7 @@
 <script src="/i18n.js"></script>
 <script src="/vendor/lwc.js"></script>
 <script src="/app.js"></script>
+<script src="/shell.js"></script>
 <script src="/drawings.js"></script>
 <script src="/profile-core.js"></script>
 <script src="/profile.js"></script>

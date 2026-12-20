@@ -173,7 +173,7 @@ function initEditor() {
     registerPine(monaco, meta);
     $('epEditor').innerHTML = '';
     E.editor = monaco.editor.create($('epEditor'), {
-      value: E.pending ?? TEMPLATE, language: 'pine', theme: 'pandich', automaticLayout: true, fontSize: 13, lineHeight: 20,
+      value: E.pending ?? TEMPLATE, language: 'pine', theme: document.documentElement.dataset.theme === 'light' ? 'vs' : 'pandich', automaticLayout: true, fontSize: 13, lineHeight: 20,
       fontFamily: 'Consolas, "JetBrains Mono", Menlo, monospace', minimap: { enabled: true, scale: 1, renderCharacters: false }, tabSize: 4, insertSpaces: true,
       scrollBeyondLastLine: false, renderLineHighlight: 'line', smoothScrolling: true, wordBasedSuggestions: 'off', quickSuggestions: { other: true, comments: false, strings: false },
       padding: { top: 8 }, fixedOverflowWidgets: true,
@@ -321,7 +321,7 @@ function openDiff(original, modified, row) {
   const box = $('modalBox'); box.classList.add('wide');
   box.innerHTML = `<h3>Сравнение: ${esc(row.src)} ${esc(row.time)} → текущий код</h3><div class="diffhost" id="diffHost"></div><div class="modal-actions"><button class="btn" id="dBack">Назад</button><button class="btn" id="dLoad">Открыть эту версию</button><button class="btn" id="dClose">Закрыть</button></div>`;
   $('modal').classList.remove('hidden');
-  const dEd = E.monaco.editor.createDiffEditor($('diffHost'), { theme: 'pandich', readOnly: true, automaticLayout: true, renderSideBySide: box.clientWidth > 900, minimap: { enabled: false }, fontSize: 12 });
+  const dEd = E.monaco.editor.createDiffEditor($('diffHost'), { theme: document.documentElement.dataset.theme === 'light' ? 'vs' : 'pandich', readOnly: true, automaticLayout: true, renderSideBySide: box.clientWidth > 900, minimap: { enabled: false }, fontSize: 12 });
   const mo = E.monaco.editor.createModel(original, 'pine'), mm = E.monaco.editor.createModel(modified, 'pine');
   dEd.setModel({ original: mo, modified: mm });
   const done = () => { dEd.dispose(); mo.dispose(); mm.dispose(); };

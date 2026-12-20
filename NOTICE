@@ -23,6 +23,13 @@ This product includes or depends on the following third-party software:
    Copyright (c) MetaQuotes Ltd. Used only to read market data from the user's own
    running terminal. Not redistributed with Pandich Lab.
 
+5. Inter and JetBrains Mono fonts (bundled in public/fonts, woff2 files from Fontsource)
+   Inter — Copyright 2016 The Inter Project Authors (https://github.com/rsms/inter)
+   JetBrains Mono — Copyright 2020 The JetBrains Mono Project Authors
+   (https://github.com/JetBrains/JetBrainsMono)
+   License: SIL Open Font License 1.1 (full texts: public/fonts/OFL-Inter.txt,
+   public/fonts/OFL-JetBrainsMono.txt).
+
 Market data: Binance public market data (data-api.binance.vision) and, optionally,
 the user's own MetaTrader 5 broker account. Pandich Lab does not redistribute data;
 each user fetches it locally under the respective provider's terms.

@@ -1081,8 +1081,8 @@ if (!EMBED) {
   rz.addEventListener('pointerdown', e => {
     if (e.button !== 0) return; e.preventDefault();
     rz.setPointerCapture(e.pointerId); rz.classList.add('drag'); p.classList.add('no-anim'); document.body.classList.add('resizing-chat');
-    const left = p.getBoundingClientRect().left; let w = p.offsetWidth, raf = 0;
-    const mv = ev => { w = clampChatW(ev.clientX - left); if (!raf) raf = requestAnimationFrame(() => { raf = 0; setW(w); window.dispatchEvent(new Event('resize')); }); };
+    const right = p.getBoundingClientRect().right; let w = p.offsetWidth, raf = 0; // Panda is docked on the right: the handle is its left edge
+    const mv = ev => { w = clampChatW(right - ev.clientX); if (!raf) raf = requestAnimationFrame(() => { raf = 0; setW(w); window.dispatchEvent(new Event('resize')); }); };
     const up = () => {
       rz.removeEventListener('pointermove', mv); rz.removeEventListener('pointerup', up); rz.removeEventListener('pointercancel', up);
       rz.classList.remove('drag'); p.classList.remove('no-anim'); document.body.classList.remove('resizing-chat');
