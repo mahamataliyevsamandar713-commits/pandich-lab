@@ -12,6 +12,7 @@ import zlib from 'node:zlib';
 import { PineTS, Indicator, BaseProvider } from 'pinets';
 import { buildReport, tradeCost, pnlScale, metrics as valMetrics } from './validate.mjs';
 import { baseline as fwBaseline, compare as fwCompare, summarizeForward, RULES as FW_RULES, atrAt, tradeAutopsy, catSummary, regSummary } from './forward.mjs';
+import { normConfig as deskNormConfig, stats as deskStats, dayKey as deskDayKey, equityOf as deskEquityOf, pnlOf as deskPnlOf, commOf as deskCommOf, dailyHalt as deskDailyHalt, EXIT_RU as DESK_EXIT_RU, quoteExit as deskQuoteExit, barExit as deskBarExit, stubBar as deskStubBar, stubActions as deskStubActions, missedEntries as deskMissed, exitsSince as deskExitsSince, strategyBracket as deskStrategyBracket, atrLast as deskAtrLast, resolveBracket as deskResolveBracket, analystScore as deskAnalystScore, currenciesOf as deskCurrenciesOf, calendarBlock as deskCalendarBlock, nextEvents as deskNextEvents, assetKey as deskAssetKey, moodBlock as deskMoodBlock, riskCheck as deskRiskCheck, sizePosition as deskSize, unitSpec as deskUnitSpec, parseCalendar as deskParseCalendar, parseRss as deskParseRss, moodPrompt as deskMoodPrompt, parseMood as deskParseMood } from './desk.mjs';
 import { makeRepaintTracker, lintRepaint, summarizeRepaint, compareWarmup } from './repaint.mjs';
 import { archiveInstrument, archiveBars, archiveRange } from './history.mjs';
 import { DEV_SHARE, HOLD_MAX, PER_TURN, CRITERIA, PRESETS, GRID_MAX, normCriteria, holdCriteria, splitBars, evaluate, gates, closeness, firstFail, brief, familyOf, guardFails, gridCells, regimeIndex, byRegime } from './search.mjs';
@@ -320,6 +321,10 @@ async function brokerChanged(prev, info) {
       if (m.status === 'mapped') { applySymbolMove(sym, m.to); ch.mapped.push({ from: sym, to: m.to, where: [...new Set(kinds)] }); }
       else if (m.status === 'ambiguous') ch.ambiguous.push({ symbol: sym, candidates: m.candidates, where: [...new Set(kinds)] });
       else if (m.status === 'missing') ch.missing.push({ symbol: sym, where: [...new Set(kinds)] });
+    }
+    // desks on MT5: positions of two accounts must never mix — pause and let the user decide
+    for (const d of DK.desks.values()) if (d.state === 'running' && Object.values(d.mk).some(x => x.src === 'mt5')) {
+      d.state = 'paused'; d.lastError = `счёт сменился: ${d.broker} → ${info.server}`; dkEmit(d, 'chief', 'bad', `Пауза: ${d.lastError}.`); dkSave(d);
     }
     // forward tests: trades of two brokers must never mix in one journal
     for (const t of FW.tests.values()) if (t.state === 'running' && t.src === 'mt5' && t.broker && t.broker !== info.server) {
@@ -1619,6 +1624,446 @@ function fwView(t, full = false) {
   return v;
 }
 
+// ───────── DESK: a team of eight panda agents runs one strategy on several markets (signals / paper account / MT5 demo) ─────────
+// Pure logic lives in desk.mjs; here: data, the loop, Telegram, the MT5 bridge, news fetching and the event stream for the office.
+const DESK_DIR = path.join(DATA_DIR, 'desks'); fs.mkdirSync(DESK_DIR, { recursive: true });
+const DK = { desks: new Map(), busy: false, sinks: new Map(), specs: new Map(), news: { cal: [], calAt: 0, calErr: null, heads: [], headsAt: 0, headErr: {}, mood: null, moodAt: 0, moodErr: null, moodBusy: false }, newsBusy: false };
+for (const f of (() => { try { return fs.readdirSync(DESK_DIR).filter(x => /^d[a-z0-9]+\.json$/.test(x)); } catch { return []; } })()) {
+  try { const d = JSON.parse(fs.readFileSync(path.join(DESK_DIR, f), 'utf8')); DK.desks.set(d.id, d); } catch { /* broken file */ }
+}
+try { const n = JSON.parse(fs.readFileSync(path.join(DESK_DIR, 'news.json'), 'utf8')); Object.assign(DK.news, { cal: n.cal || [], calAt: n.calAt || 0, heads: n.heads || [], headsAt: n.headsAt || 0, mood: n.mood || null, moodAt: n.moodAt || 0 }); } catch { /* none yet */ }
+const dkSaveNews = () => { try { writeJSON(path.join(DESK_DIR, 'news.json'), { cal: DK.news.cal, calAt: DK.news.calAt, heads: DK.news.heads.slice(0, 200), headsAt: DK.news.headsAt, mood: DK.news.mood, moodAt: DK.news.moodAt }); } catch { /* disk */ } };
+const dkSave = d => { d.updated = Date.now(); try { writeJSON(path.join(DESK_DIR, `${d.id}.json`), d); } catch (e) { console.log(`desk: cannot save: ${e.message}`); } };
+const mkKey = m => `${m.symbol}|${m.interval}`;
+const nowS = () => Math.floor(Date.now() / 1000);
+const dkNow = d => (d && d._simNow) || nowS(); // MOCK replay test moves the desk's clock bar by bar
+
+// one step of the pipeline → journal + live stream (the office animates the agent)
+function dkEmit(d, agent, state, text, extra = {}) {
+  const ev = { t: Date.now(), agent, state, text: String(text).slice(0, 400), ...extra };
+  d.agents = d.agents || {}; d.agents[agent] = { state, text: ev.text, t: ev.t };
+  if (extra.sid) { const su = (d.setups || []).find(x => x.id === extra.sid); if (su) su.steps.push({ agent, state, text: ev.text, kind: extra.kind }); }
+  if (!extra.quiet) {
+    d.log = d.log || []; d.log.push(ev); if (d.log.length > 400) d.log.splice(0, d.log.length - 400);
+    try { fs.appendFileSync(path.join(DESK_DIR, `${d.id}.log.jsonl`), JSON.stringify(ev) + '\n'); } catch { /* disk */ }
+  }
+  for (const s of DK.sinks.get(d.id) || []) { try { s('step', ev); } catch { /* closed */ } }
+  return ev;
+}
+const dkPush = (d, kind, obj) => { for (const s of DK.sinks.get(d.id) || []) { try { s(kind, obj); } catch { /* closed */ } } };
+async function dkTelegram(d, text) {
+  if (!d.cfg.telegram && d.cfg.mode !== 'signals') return;
+  if (!tg().token || !tg().chatId) return;
+  try { await tgSend(`🐼 <b>Деск «${htmlEsc(d.name)}»</b>\n${text}`); } catch (e) { console.log(`desk: telegram: ${e.message}`); }
+}
+const pxF = (sym, v) => (Number.isFinite(v) ? Number(v).toFixed(digitsFor(sym, v)) : '—');
+const moneyF = v => (Number.isFinite(v) ? `${v >= 0 ? '+' : ''}${v.toFixed(2)}` : '—');
+const SIDE_RU = { long: 'LONG', short: 'SHORT' };
+
+// value of a 1.0 price move per lot (MT5) or per unit (Binance), volume limits
+async function dkSpec(symbol, price) {
+  const c = DK.specs.get(symbol);
+  if (c && Date.now() - c.at < 10 * 60000) return c.spec;
+  let spec;
+  if (sourceFor(symbol) === 'mt5' && !CFG.mock) {
+    if (!MT5.ready) await startMT5();
+    const i = await mt5Call('trade_info', { symbol: realMT5(symbol) }, 15000);
+    if (!(i.tick_size > 0) || !(i.tick_value > 0)) throw new Error(`MT5 не отдал стоимость тика для ${symbol}`);
+    spec = { valuePerUnit: i.tick_value / i.tick_size, min: i.vmin, max: i.vmax, step: i.vstep, units: 'lot', stops: i.stops * i.point, digits: i.digits, account: i.account };
+  } else if (CFG.mock && !CRYPTO_RE.test(symbol)) spec = { valuePerUnit: 100, min: 0.01, max: 100, step: 0.01, units: 'lot', stops: 0 }; // MOCK: like XAUUSD, 100 oz per lot
+  else spec = DESK_UNIT(price);
+  DK.specs.set(symbol, { at: Date.now(), spec });
+  return spec;
+}
+const DESK_UNIT = price => deskUnitSpec(price);
+
+// bars for one market: closed bars from the desk's fixed history start + the forming bar (for the stub open)
+async function dkBars(d, mk, m) {
+  const tf = (INTERVALS[m.interval] || 60) * 1000;
+  const need = Math.min(VAL_MAX_BARS, Math.ceil((Date.now() - mk.histFrom * 1000) / tf) + 10);
+  const all = await getBars(m.symbol, m.interval, Math.max(300, need), true, VAL_MAX_BARS);
+  const closed = closedBars(all, m.interval).filter(b => b.openTime >= mk.histFrom * 1000);
+  const forming = all.length && all[all.length - 1].openTime + tf > Date.now() ? all[all.length - 1] : null;
+  return { closed, forming, tf, src: all.src || sourceFor(m.symbol) };
+}
+
+// ───── create
+async function deskCreate(spec) {
+  const cfg = deskNormConfig(spec);
+  const code = String(spec.code || '');
+  if (!cfg.markets.length) throw new Error('Добавьте хотя бы один рынок (символ и таймфрейм)');
+  if (!/^\s*strategy\s*\(/m.test(code)) throw new Error('Деск торгует по strategy(…): в скрипте нет strategy(…). Попросите Panda сделать из индикатора стратегию или соберите правила в конструкторе.');
+  for (const m of cfg.markets) { m.interval = normTf(m.interval); if (!m.interval) throw new Error('Неверный таймфрейм'); if (isSecTf(m.interval)) throw new Error('Деск не работает на секундных таймфреймах: минимум 1m'); }
+  if (cfg.mode === 'mt5demo') {
+    if (CFG.mock) throw new Error('MT5 демо недоступен в режиме MOCK');
+    const bad = cfg.markets.filter(m => sourceFor(m.symbol) !== 'mt5');
+    if (bad.length) throw new Error(`MT5 демо торгует только символами брокера: ${bad.map(m => m.symbol).join(', ')} — не из MT5. Для крипты с Binance выберите «Сигналы» или «Бумажный счёт».`);
+    if (!MT5.ready && !(await startMT5())) throw new Error('MT5 не подключён: откройте терминал MetaTrader 5 и проверьте «Настройки»');
+    const acc = await mt5Call('account', {}, 10000).catch(() => null);
+    const ti = await mt5Call('trade_info', { symbol: realMT5(cfg.markets[0].symbol) }, 15000);
+    if (!ti.account || !ti.account.demo) throw new Error(`Счёт ${acc ? `${acc.server} #…${String(acc.login).slice(-3)}` : ''} не демо. Деск отправляет ордера только на демо-счёт — переключите терминал на демо.`);
+    if (!ti.account.trade_allowed) throw new Error('На счёте запрещена торговля (trade_allowed = false)');
+  }
+  const inputs = spec.inputs && typeof spec.inputs === 'object' ? spec.inputs : {};
+  const id = 'd' + Date.now().toString(36);
+  const d = { id, name: String(spec.name || 'Деск').slice(0, 60), created: Date.now(), state: 'running', cfg, mode: cfg.mode,
+    strategy: { code, inputs, title: '', source: String(spec.source || 'chart').slice(0, 20) }, magic: 0,
+    account: { start: cfg.account.start, balance: cfg.account.start, currency: 'USD' }, positions: [], closed: [], equity: [], day: null, mk: {}, agents: {}, log: [], lastError: null,
+    broker: MT5.info?.server || '' };
+  d.magic = 700000 + (parseInt(id.slice(-5), 36) % 290000); // MT5 magic number of this desk (positions of other EAs are never touched)
+  for (const m of cfg.markets) {
+    const k = mkKey(m);
+    let bars = closedBars(await getBars(m.symbol, m.interval, 5000, true, VAL_MAX_BARS), m.interval);
+    if (bars.length < 300) throw new Error(`${k}: мало истории (${bars.length} баров)`);
+    const res = await runPine({ code, symbol: m.symbol, interval: m.interval, inputs, barsIn: bars });
+    if (!res.strategy) throw new Error(`${k}: скрипт не вернул сделок strategy()`);
+    d.strategy.title = d.strategy.title || res.title;
+    const src = bars.src || sourceFor(m.symbol), costs = fwCosts(bars, src, spec.costs);
+    const raw = res.strategy.closedtrades.filter(t => t.exit_time).map(toVT), kk = pnlScale(raw), cAt = withSpreadAt(costs, bars);
+    const trades = raw.map(t => ({ ...t, net: t.profit - tradeCost(t, cAt, kk) }));
+    const st = deskStats(trades), reg = byRegime(trades, regimeIndex(bars));
+    const sp = bars.map(b => b.spread).filter(x => x > 0);
+    const last = Math.floor(bars[bars.length - 1].openTime / 1000);
+    d.mk[k] = { symbol: m.symbol, interval: m.interval, src, histFrom: Math.floor(bars[Math.max(0, bars.length - 1500)].openTime / 1000), lastBar: last, lastStub: last,
+      base: { ...st, bars: bars.length, from: Math.floor(bars[0].openTime / 1000), to: last, byReg: reg }, usualSpread: sp.length ? medianOf(sp) : null, commPct: costs.commPct || 0, error: null };
+  }
+  if (cfg.mode === 'mt5demo') { try { const ti = await mt5Call('trade_info', { symbol: realMT5(cfg.markets[0].symbol) }, 15000); d.account = { start: ti.account.equity, balance: ti.account.balance, currency: ti.account.currency || 'USD', mt5: true }; } catch { /* first tick */ } }
+  d.day = { key: deskDayKey(nowS()), startEq: d.account.balance, pnl: 0, trades: 0, halted: false };
+  d.equity.push([nowS(), d.account.balance]);
+  DK.desks.set(id, d);
+  const modeTxt = { signals: 'сигналы в Telegram', paper: `бумажный счёт ${d.account.start} USD`, mt5demo: `MT5 демо ${d.broker}` }[cfg.mode];
+  dkEmit(d, 'chief', 'ok', `Деск собран: «${d.strategy.title}», ${cfg.markets.map(mkKey).join(', ')}, режим — ${modeTxt}. Риск ${cfg.risk.riskPct}% на сделку, до ${cfg.risk.maxOpen} позиций.`);
+  for (const mk of Object.values(d.mk)) dkEmit(d, 'analyst', 'ok', `${mk.symbol} ${mk.interval}: бэктест ${mk.base.n} сделок, PF ${mk.base.pf ?? '—'}, винрейт ${mk.base.win ?? '—'}%, итог ${moneyF(mk.base.net)} после издержек — с этим буду сравнивать каждый сетап.`);
+  dkSave(d);
+  console.log(`desk: created ${id} "${d.name}" ${cfg.mode} ${cfg.markets.map(mkKey).join(', ')}`);
+  dkTelegram(d, `Запущен: ${htmlEsc(d.strategy.title)} · ${htmlEsc(cfg.markets.map(mkKey).join(', '))} · ${htmlEsc(modeTxt)}`);
+  return d;
+}
+
+// ───── equity / day
+function dkEquity(d) {
+  if (d.cfg.mode === 'mt5demo') return d.account.equity ?? d.account.balance;
+  return deskEquityOf(d.account.balance, d.positions, p => p.last ?? p.entry);
+}
+function dkDay(d) {
+  const k = deskDayKey(dkNow(d));
+  if (!d.day || d.day.key !== k) {
+    const eq = dkEquity(d);
+    if (d.day) dkEmit(d, 'chief', 'ok', `Новый день ${k}: вчера ${d.day.trades} входов, итог дня ${moneyF(d.day.pnl)}.${d.day.halted ? ' Дневной стоп снят.' : ''}`);
+    d.day = { key: k, startEq: eq, pnl: 0, trades: 0, halted: false };
+  }
+}
+function dkRecordClose(d, p, exitPrice, why, t, netOverride) {
+  const gross = deskPnlOf(p, exitPrice), comm = deskCommOf(p, exitPrice);
+  const net = Number.isFinite(netOverride) ? netOverride : gross - comm;
+  const c = { ...p, exit: exitPrice, xt: t, why, net: +net.toFixed(2), r: p.riskMoney > 0 ? +(net / p.riskMoney).toFixed(2) : null };
+  d.positions = d.positions.filter(x => x.id !== p.id);
+  d.closed.push(c); if (d.closed.length > 2000) d.closed.splice(0, d.closed.length - 2000);
+  if (d.cfg.mode !== 'mt5demo') d.account.balance = +(d.account.balance + net).toFixed(2);
+  d.day.pnl = +(d.day.pnl + net).toFixed(2);
+  const st = { dayStartEquity: d.day.startEq, dayPnl: d.day.pnl };
+  if (!d.day.halted && deskDailyHalt(d.cfg, st)) { d.day.halted = true; dkEmit(d, 'risk', 'bad', `Дневной убыток ${moneyF(d.day.pnl)} — лимит ${d.cfg.risk.dailyLossPct}% достигнут. Новых входов сегодня не будет, открытые позиции ведём до выхода.`); dkTelegram(d, `⛔ Дневной лимит убытка: ${moneyF(d.day.pnl)}. Новых входов сегодня не будет.`); }
+  const verb = net >= 0 ? 'ok' : 'warn';
+  dkEmit(d, 'executor', verb, `Закрыта ${SIDE_RU[p.side]} ${p.symbol} (${DESK_EXIT_RU[why] || why}) по ${pxF(p.symbol, exitPrice)}: ${moneyF(net)}${c.r !== null ? ` (${c.r >= 0 ? '+' : ''}${c.r}R)` : ''}.`, { symbol: p.symbol, kind: 'exit', net: c.net, sid: p.sid });
+  dkTelegram(d, `${net >= 0 ? '✅' : '🔻'} Выход ${SIDE_RU[p.side]} <b>${htmlEsc(p.symbol)}</b> (${htmlEsc(DESK_EXIT_RU[why] || why)}) по ${pxF(p.symbol, exitPrice)} · ${moneyF(net)}`);
+  { const su = (d.setups || []).find(x => x.id === p.sid); if (su) su.result = { net: c.net, r: c.r, why, exit: exitPrice, xt: t }; }
+  dkPush(d, 'trade', { kind: 'exit', trade: c });
+  return c;
+}
+
+// ───── MT5 demo: what the broker closed (SL/TP hit on the server), account equity
+async function dkSyncMT5(d) {
+  if (!MT5.ready) { if (!(await startMT5())) return; }
+  const acc = await mt5Call('account', {}, 10000).catch(() => null);
+  if (acc && d.broker && acc.server && acc.server !== d.broker) { d.state = 'paused'; d.lastError = `счёт в терминале сменился: ${d.broker} → ${acc.server}`; dkEmit(d, 'chief', 'bad', `Пауза: ${d.lastError}. Позиции на старом счёте деск больше не ведёт.`); return; }
+  const list = await mt5Call('positions', { magic: d.magic }, 10000);
+  const open = new Map(list.map(p => [p.ticket, p]));
+  for (const p of [...d.positions]) {
+    const b = open.get(p.ticket);
+    if (b) { p.last = b.price_current; p.profit = b.profit + b.swap; if (b.sl !== p.sl || b.tp !== p.tp) { p.sl = b.sl || null; p.tp = b.tp || null; } continue; }
+    // gone on the broker's side: find its exit deal
+    let deals = []; try { deals = await mt5Call('deals', { position: p.ticket }, 10000); } catch { /* retry next tick */ continue; }
+    const outs = deals.filter(x => x.entry === 1 || x.entry === 3);
+    if (!outs.length) continue;
+    const net = deals.reduce((s, x) => s + (x.profit || 0) + (x.commission || 0) + (x.swap || 0) + (x.fee || 0), 0);
+    const last = outs[outs.length - 1], why = last.reason === 4 ? 'sl' : last.reason === 5 ? 'tp' : p.closing ? p.closing : 'broker'; // DEAL_REASON_SL = 4, DEAL_REASON_TP = 5
+    dkRecordClose(d, p, last.price, why, Math.floor((last.time - (MT5.offset || 0))), net);
+  }
+  const ti = await mt5Call('trade_info', { symbol: realMT5(d.cfg.markets[0].symbol) }, 10000).catch(() => null);
+  if (ti && ti.account) {
+    if (!ti.account.demo) { d.state = 'paused'; d.lastError = 'терминал переключён на не-демо счёт'; dkEmit(d, 'risk', 'bad', 'Пауза: терминал сейчас на реальном счёте. Деск торгует только на демо.'); return; }
+    d.account.balance = ti.account.balance; d.account.equity = ti.account.equity;
+  }
+}
+
+// ───── paper: stop / target on live quotes
+async function dkPaperQuotes(d) {
+  if (!d.positions.length) return;
+  const qs = await getQuotes(d.positions.map(p => p.symbol), 2000);
+  const by = new Map(qs.filter(Boolean).map(q => [q.symbol, q]));
+  for (const p of [...d.positions]) {
+    const q = by.get(p.symbol); if (!q || q.error) continue;
+    const qq = { bid: q.bid ?? q.price, ask: q.ask ?? (q.price + (d.mk[`${p.symbol}|${p.interval}`]?.usualSpread || 0)) };
+    p.last = p.side === 'long' ? qq.bid : qq.ask;
+    const x = deskQuoteExit(p, qq);
+    if (x) dkRecordClose(d, p, x.price, x.why, dkNow(d));
+  }
+}
+
+// ───── one market, one new closed bar: the whole pipeline
+async function dkMarket(d, k, sim = null) {
+  const mk = d.mk[k], m = { symbol: mk.symbol, interval: mk.interval };
+  const tf = (INTERVALS[m.interval] || 60) * 1000;
+  if (!sim && Date.now() < mk.lastBar * 1000 + 2 * tf + 1500) return false; // the next bar hasn't closed yet
+  const { closed, forming, src } = sim || await dkBars(d, mk, m);
+  if (closed.length < 100) throw new Error('мало баров');
+  const last = closed[closed.length - 1], newLast = Math.floor(last.openTime / 1000);
+  if (newLast <= mk.lastBar) return false;
+  const gap = newLast - mk.lastBar > tf / 1000 * 1.5;
+  // paper: stops / targets inside the bars that closed since the last look (quotes may have missed a spike)
+  if (d.cfg.mode !== 'mt5demo') for (const p of [...d.positions].filter(p => p.symbol === m.symbol && p.interval === m.interval)) {
+    for (const b of closed) {
+      const bt = Math.floor(b.openTime / 1000); if (bt < p.et || bt <= (p.checkedTo || 0)) continue;
+      const x = deskBarExit(p, b, p.side === 'short' ? (b.spread || mk.usualSpread || 0) : 0); p.checkedTo = bt;
+      if (x) { dkRecordClose(d, p, x.price, x.why, bt + tf / 1000); break; }
+    }
+  }
+  const stubOpen = forming && forming.openTime === last.openTime + tf ? forming.open : last.close;
+  const stub = deskStubBar(last, tf, stubOpen), stubT = Math.floor(stub.openTime / 1000);
+  dkEmit(d, 'scanner', 'work', `${k}: бар ${fmtUtc(newLast)} закрыт — прогоняю «${d.strategy.title}»`, { symbol: m.symbol, quiet: true });
+  const res = await runPine({ code: d.strategy.code, symbol: m.symbol, interval: m.interval, inputs: d.strategy.inputs, barsIn: [...closed, stub] });
+  if (!res.strategy) throw new Error('скрипт не вернул strategy()');
+  const act = deskStubActions(res.strategy, stubT);
+  // entries on bars that closed while the app was off: never traded late
+  if (gap) for (const x of deskMissed(res.strategy, mk.lastStub, newLast + 1)) dkEmit(d, 'scanner', 'warn', `${k}: сигнал ${SIDE_RU[x.side]} от ${fmtUtc(x.t)} пропущен — Lab был закрыт, поздно входить`, { symbol: m.symbol });
+  // the strategy's own exits: at the stub (market exits / reversals) and inside closed bars (stop/limit, trailing) — paper copies them
+  if (d.cfg.risk.followExits) {
+    const mine = d.positions.filter(p => p.symbol === m.symbol && p.interval === m.interval && p.srcKey);
+    for (const x of act.exits) {
+      const p = mine.find(q => q.srcKey === x.key); if (!p || !d.positions.includes(p)) continue;
+      dkEmit(d, 'scanner', 'warn', `${k}: стратегия закрывает ${SIDE_RU[p.side]} (${x.exitId || 'выход'})`, { symbol: m.symbol });
+      await dkClose(d, p, act.entries.some(e => e.side !== p.side) ? 'reverse' : 'strategy', stubOpen);
+    }
+    if (d.cfg.mode !== 'mt5demo') for (const x of deskExitsSince(res.strategy, mine.filter(p => d.positions.includes(p)).map(p => p.srcKey), mk.lastStub)) {
+      const p = d.positions.find(q => q.srcKey === x.key); if (!p || x.t >= stubT) continue;
+      dkRecordClose(d, p, x.price, 'strategy', x.t);
+    }
+  }
+  if (!act.entries.length) dkEmit(d, 'scanner', 'idle', `${k}: на баре ${fmtUtc(newLast)} сигналов нет`, { symbol: m.symbol, quiet: true });
+  for (const e of act.entries) await dkEntry(d, mk, m, e, { closed, res, stub, stubT, newLast, src });
+  mk.lastBar = newLast; mk.lastStub = stubT; mk.error = null;
+  if (closed.length > 0) { const sp = closed.slice(-500).map(b => b.spread).filter(x => x > 0); if (sp.length) mk.usualSpread = medianOf(sp); }
+  return true;
+}
+
+async function dkEntry(d, mk, m, e, { closed, res, stub, stubT, newLast }) {
+  const k = mkKey(m), side = e.side, fill = stub.open, cfg = d.cfg;
+  // one setup = one card in the journal: every agent's step on this signal, the chief's decision, later the trade's result
+  const sid = 's' + dkNow(d).toString(36) + Math.random().toString(36).slice(2, 5);
+  const su = { id: sid, t: dkNow(d), symbol: m.symbol, interval: m.interval, side, fill, steps: [], decision: null };
+  d.setups = d.setups || []; d.setups.push(su); if (d.setups.length > 150) d.setups.splice(0, d.setups.length - 150);
+  const em = (agent, state, text, extra = {}) => dkEmit(d, agent, state, text, { symbol: m.symbol, ...extra, sid });
+  em('scanner', 'ok', `${k}: сигнал ${SIDE_RU[side]} на закрытии бара ${fmtUtc(newLast)}, вход по открытию следующего (~${pxF(m.symbol, fill)})`, { symbol: m.symbol, kind: 'setup', side });
+  const why = [];
+  // stop / target
+  const mintick = Math.pow(10, -digitsFor(m.symbol, fill));
+  const strat = deskStrategyBracket({ pending: res.strategy.pending || [], series: res.series || [], entryId: e.entryId, side, fill, mintick, signalT: newLast });
+  const atr = deskAtrLast(closed.slice(-300));
+  const br = deskResolveBracket({ risk: cfg.risk, side, fill, atr, strat });
+  if (br.error) why.push(br.error);
+  // analyst: the regime now vs how the strategy did in it on history
+  const rg = regimeIndex(closed.concat([stub]));
+  const an = deskAnalystScore(rg ? rg(stubT) : null, mk.base.byReg, 15, mk.base.n);
+  const anState = an.score === null ? 'idle' : an.score >= 1.3 ? 'ok' : an.score >= 1 ? 'work' : 'warn';
+  em('analyst', anState, `${m.symbol}: ${an.text}`, { symbol: m.symbol, score: an.score });
+  if (cfg.analyst.minPf > 0 && an.score !== null && an.score < cfg.analyst.minPf) why.push(`аналитик: в этом режиме бэктест слабый (${an.score} < ${cfg.analyst.minPf})`);
+  // calendar
+  const cur = deskCurrenciesOf(m.symbol);
+  const cb = deskCalendarBlock(DK.news.cal, cur, dkNow(d), cfg.news);
+  if (cb) { why.push(`новости: ${cb.country} «${cb.title}» ${cb.minutes >= 0 ? `через ${cb.minutes} мин` : `${-cb.minutes} мин назад`}`); em('calendar', 'bad', `${m.symbol}: пауза — ${cb.country} «${cb.title}» (${cb.impact}) ${cb.minutes >= 0 ? `через ${cb.minutes} мин` : `${-cb.minutes} мин назад`}`, { symbol: m.symbol }); }
+  else if (cfg.news.calendar) { const nx = deskNextEvents(DK.news.cal, cur, dkNow(d), cfg.news.impact, 1)[0]; em('calendar', 'ok', `${m.symbol}: важных новостей рядом нет${nx ? `; ближайшая — ${nx.country} «${nx.title}» ${fmtUtc(nx.t)}` : ''}`, { symbol: m.symbol }); }
+  // headline mood
+  if (cfg.news.headlines) {
+    const ak = deskAssetKey(m.symbol), md = DK.news.mood && DK.news.mood.assets && DK.news.mood.assets[ak];
+    if (md) {
+      const mb = deskMoodBlock(DK.news.mood, ak, side, cfg.news);
+      em('news', mb ? 'bad' : md.score * (side === 'long' ? 1 : -1) < -0.2 ? 'warn' : 'ok', `${ak}: настроение заголовков ${md.score >= 0 ? '+' : ''}${md.score} — ${md.why || '—'}${cfg.news.moodFilter ? '' : ' (только для информации)'}`, { symbol: m.symbol });
+      if (mb) why.push(`заголовки против ${SIDE_RU[side]}: ${mb.score}`);
+    } else em('news', 'idle', `${ak}: оценки настроения пока нет`, { symbol: m.symbol, quiet: true });
+  }
+  // risk manager
+  let spreadNow = null;
+  if (mk.src === 'mt5' && !d._sim) { try { const q = (await getQuotes([m.symbol], 1500))[0]; if (q && q.ask > 0 && q.bid > 0) spreadNow = q.ask - q.bid; } catch { /* no quote */ } }
+  dkDay(d);
+  const rc = deskRiskCheck(cfg, { halted: d.day.halted, dayTrades: d.day.trades, open: d.positions, dayStartEquity: d.day.startEq, dayPnl: d.day.pnl }, { symbol: m.symbol, now: dkNow(d), spread: spreadNow, usualSpread: mk.usualSpread });
+  em('risk', rc.ok ? 'ok' : 'bad', rc.ok ? `${m.symbol}: лимиты в норме (позиций ${d.positions.length}/${cfg.risk.maxOpen}, входов сегодня ${d.day.trades}/${cfg.risk.maxTradesDay})` : `${m.symbol}: ${rc.why.join('; ')}`, { symbol: m.symbol });
+  why.push(...rc.why);
+  // treasurer
+  let size = null;
+  if (br.sl !== null) {
+    try {
+      const spec = await dkSpec(m.symbol, fill);
+      size = deskSize({ equity: dkEquity(d), riskPct: cfg.risk.riskPct, entry: fill, sl: br.sl, spec, allowMinLot: cfg.risk.allowMinLot });
+      size.spec = spec;
+      if (size.ok) em('treasurer', 'ok', `${m.symbol}: стоп ${pxF(m.symbol, br.sl)} (${br.slFrom}), ${br.tp !== null ? `тейк ${pxF(m.symbol, br.tp)} (${br.tpFrom})` : 'без тейка'} → объём ${size.qty} ${size.units === 'lot' ? 'лота' : 'ед.'}, риск ${size.riskMoney} USD (${size.riskPctReal}%)`, { symbol: m.symbol });
+      else { em('treasurer', 'bad', `${m.symbol}: ${size.why}`, { symbol: m.symbol }); why.push(size.why); }
+    } catch (err) { why.push(`казначей: ${err.message}`); em('treasurer', 'bad', `${m.symbol}: ${err.message}`, { symbol: m.symbol }); }
+  }
+  // chief
+  if (why.length) {
+    em('chief', 'bad', `Пропуск ${SIDE_RU[side]} ${m.symbol}: ${why.join('; ')}`, { symbol: m.symbol, kind: 'skip', side });
+    su.decision = 'skip'; su.why = why;
+    if (cfg.mode === 'signals') dkTelegram(d, `⏭ Сигнал ${SIDE_RU[side]} <b>${htmlEsc(m.symbol)}</b> ${htmlEsc(m.interval)} пропущен: ${htmlEsc(why.join('; '))}`);
+    return;
+  }
+  em('chief', 'ok', `Входим ${SIDE_RU[side]} ${m.symbol} ${size.qty} ${size.units === 'lot' ? 'лота' : 'ед.'}`, { symbol: m.symbol, kind: 'go', side });
+  Object.assign(su, { decision: 'go', sl: br.sl, tp: br.tp, qty: size.qty, units: size.units, riskMoney: size.riskMoney });
+  const pos = await dkOpen(d, mk, m, { sid, side, fill, sl: br.sl, tp: br.tp, qty: size.qty, spec: size.spec, riskMoney: size.riskMoney, srcKey: e.key, stubT, analyst: an.score, slFrom: br.slFrom, tpFrom: br.tpFrom });
+  if (pos) { su.pid = pos.id; su.entry = pos.entry; } else su.decision = 'fail';
+}
+
+// ───── executor
+async function dkOpen(d, mk, m, o) {
+  const k = mkKey(m), p = { id: 'p' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5), symbol: m.symbol, interval: m.interval, side: o.side, qty: o.qty, sl: o.sl, tp: o.tp,
+    valuePerUnit: o.spec.valuePerUnit, units: o.spec.units, riskMoney: o.riskMoney, srcKey: o.srcKey, sid: o.sid, et: o.stubT, checkedTo: o.stubT - 1, commPct: mk.commPct || 0, analyst: o.analyst };
+  if (d.cfg.mode === 'mt5demo') {
+    const r = await mt5Call('order', { symbol: realMT5(m.symbol), side: o.side === 'long' ? 'buy' : 'sell', volume: o.qty, sl: o.sl, tp: o.tp, magic: d.magic, comment: `Desk ${d.id.slice(-6)}`, deviation: 30 }, 20000).catch(e => ({ error: e.message }));
+    if (r.error || !r.done) {
+      const msg = r.error || `retcode ${r.retcode}: ${r.comment}`;
+      dkEmit(d, 'executor', 'bad', `${k}: ордер не прошёл — ${msg}`, { symbol: m.symbol, sid: o.sid });
+      dkTelegram(d, `⚠️ MT5 демо: ордер ${SIDE_RU[o.side]} ${htmlEsc(m.symbol)} не прошёл — ${htmlEsc(msg)}`);
+      return null;
+    }
+    Object.assign(p, { ticket: r.position ? r.position.ticket : r.order, entry: r.price || r.request_price, qty: r.volume || o.qty, sl: r.position ? (r.position.sl || null) : o.sl, tp: r.position ? (r.position.tp || null) : o.tp });
+  } else {
+    let ask = null, bid = null;
+    if (!d._sim) try { const q = (await getQuotes([m.symbol], 1500))[0]; if (q && !q.error) { bid = q.bid ?? q.price; ask = q.ask ?? null; } } catch { /* no quote */ }
+    const sp = Number.isFinite(ask) && Number.isFinite(bid) && ask > bid ? ask - bid : (mk.usualSpread || 0);
+    const ref = Number.isFinite(bid) ? bid : o.fill;
+    p.entry = o.side === 'long' ? ref + sp : ref; // Bid bars: a long pays the spread on entry, a short on exit
+    p.last = p.entry;
+    p.entryComm = deskCommOf(p, p.entry);
+    if (p.entryComm) d.account.balance = +(d.account.balance - p.entryComm).toFixed(2);
+  }
+  d.positions.push(p); d.day.trades++;
+  const what = d.cfg.mode === 'signals' ? 'Сигнал' : d.cfg.mode === 'paper' ? 'Бумага' : 'MT5 демо';
+  dkEmit(d, 'executor', 'ok', `${what}: ${SIDE_RU[p.side]} ${m.symbol} ${p.qty} ${p.units === 'lot' ? 'лота' : 'ед.'} по ${pxF(m.symbol, p.entry)}, стоп ${pxF(m.symbol, p.sl)}, тейк ${pxF(m.symbol, p.tp)}${p.ticket ? `, тикет #${p.ticket}` : ''}`, { symbol: m.symbol, kind: 'entry', side: p.side, sid: o.sid });
+  dkTelegram(d, `${d.cfg.mode === 'signals' ? '📣 Сигнал' : d.cfg.mode === 'paper' ? '📄 Бумага' : '🧪 MT5 демо'}: <b>${SIDE_RU[p.side]} ${htmlEsc(m.symbol)}</b> ${htmlEsc(m.interval)}\nВход ~${pxF(m.symbol, p.entry)} · SL ${pxF(m.symbol, p.sl)} · TP ${pxF(m.symbol, p.tp)}\nОбъём ${p.qty} ${p.units === 'lot' ? 'лота' : 'ед.'} · риск ${p.riskMoney} USD (${d.cfg.risk.riskPct}%)`);
+  dkPush(d, 'trade', { kind: 'entry', trade: p });
+  return p;
+}
+async function dkClose(d, p, why, refPrice) {
+  if (d.cfg.mode === 'mt5demo') {
+    p.closing = why;
+    const r = await mt5Call('close', { ticket: p.ticket, magic: d.magic, deviation: 30 }, 20000).catch(e => ({ error: e.message }));
+    if (r.error && /^NOPOS/.test(r.error)) { await dkSyncMT5(d); return; }
+    if (r.error || !r.done) { dkEmit(d, 'executor', 'bad', `${p.symbol}: закрыть #${p.ticket} не удалось — ${r.error || `retcode ${r.retcode}: ${r.comment}`}`, { symbol: p.symbol }); return; }
+    await dkSyncMT5(d);
+    return;
+  }
+  let px = refPrice;
+  if (!d._sim) try { const q = (await getQuotes([p.symbol], 1500))[0]; if (q && !q.error) px = p.side === 'long' ? (q.bid ?? q.price) : (q.ask ?? q.price + (d.mk[`${p.symbol}|${p.interval}`]?.usualSpread || 0)); } catch { /* bar price */ }
+  dkRecordClose(d, p, px, why, dkNow(d));
+}
+
+// ───── the loop
+async function deskTick() {
+  if (DK.busy) return; DK.busy = true;
+  try {
+    for (const d of DK.desks.values()) {
+      if (d.state !== 'running') continue;
+      try {
+        dkDay(d);
+        if (d.cfg.mode === 'mt5demo') await dkSyncMT5(d); else await dkPaperQuotes(d);
+        if (d.state !== 'running') { dkSave(d); continue; }
+        let changed = false;
+        for (const k of Object.keys(d.mk)) {
+          try { if (await dkMarket(d, k)) changed = true; }
+          catch (e) { const msg = String(e.message || e).slice(0, 200); if (d.mk[k].error !== msg) dkEmit(d, 'scanner', 'bad', `${k}: ${msg}`); d.mk[k].error = msg; }
+        }
+        const eq = dkEquity(d), last = d.equity[d.equity.length - 1];
+        if (!last || nowS() - last[0] >= 300 || changed || Math.abs(eq - last[1]) > Math.max(1, Math.abs(last[1]) * 0.002)) { d.equity.push([nowS(), +eq.toFixed(2)]); if (d.equity.length > 5000) d.equity.splice(0, d.equity.length - 5000); }
+        d.lastError = null; dkSave(d);
+        dkPush(d, 'state', deskView(d));
+      } catch (e) { d.lastError = String(e.message || e).slice(0, 200); dkSave(d); }
+    }
+  } finally { DK.busy = false; }
+}
+setInterval(deskTick, Number(process.env.QL_DESK_MS) > 0 ? Number(process.env.QL_DESK_MS) : 5000);
+
+// ───── news: calendar (hourly), headlines (every 10 min), mood (Claude haiku, every N min when there are new headlines)
+const deskNeedsNews = () => [...DK.desks.values()].filter(d => d.state === 'running');
+async function deskNewsTick(force = {}) {
+  if (DK.newsBusy || CFG.mock) return; DK.newsBusy = true;
+  try {
+    const live = deskNeedsNews();
+    if (!live.length && !force.any) return;
+    const N = DK.news;
+    if ((force.cal || live.some(d => d.cfg.news.calendar)) && (force.cal || Date.now() - N.calAt > 60 * 60000)) {
+      try {
+        const r = await fetch('https://nfs.faireconomy.media/ff_calendar_thisweek.json', { signal: AbortSignal.timeout(12000), headers: { 'user-agent': 'PandichLab/desk' } });
+        if (!r.ok) throw new Error(`HTTP ${r.status}`);
+        N.cal = deskParseCalendar(await r.json()); N.calAt = Date.now(); N.calErr = null; dkSaveNews();
+        for (const d of live) if (d.cfg.news.calendar) dkEmit(d, 'calendar', 'ok', `Календарь обновлён: ${N.cal.filter(e => e.impact === 'High').length} важных событий на неделе`, { quiet: true });
+      } catch (e) { N.calErr = e.message; N.calAt = Date.now() - 50 * 60000; for (const d of live) if (d.cfg.news.calendar) dkEmit(d, 'calendar', 'warn', `Календарь недоступен: ${e.message}`, { quiet: true }); }
+    }
+    const feeds = [...new Set(live.filter(d => d.cfg.news.headlines).flatMap(d => d.cfg.news.feeds))];
+    if (feeds.length && (force.heads || Date.now() - N.headsAt > 10 * 60000)) {
+      const got = [];
+      await Promise.all(feeds.map(async u => {
+        try { const r = await fetch(u, { signal: AbortSignal.timeout(12000), headers: { 'user-agent': 'Mozilla/5.0 PandichLab/desk' } }); if (!r.ok) throw new Error(`HTTP ${r.status}`); got.push(...deskParseRss(await r.text(), new URL(u).hostname)); N.headErr[u] = null; }
+        catch (e) { N.headErr[u] = e.message; }
+      }));
+      const seen = new Set(), merged = [];
+      for (const h of [...got, ...N.heads]) { const key = h.title.toLowerCase(); if (seen.has(key)) continue; seen.add(key); if (!h.t || h.t > nowS() - 36 * 3600) merged.push(h); }
+      merged.sort((a, b) => (b.t || 0) - (a.t || 0));
+      const fresh = merged.filter(h => !N.heads.some(x => x.title === h.title)).length;
+      N.heads = merged.slice(0, 200); N.headsAt = Date.now(); dkSaveNews();
+      for (const d of live) if (d.cfg.news.headlines) dkEmit(d, 'news', 'work', `Ленты: ${got.length} заголовков, новых ${fresh}${Object.values(N.headErr).some(Boolean) ? `; недоступно: ${Object.entries(N.headErr).filter(([, v]) => v).map(([u]) => new URL(u).hostname).join(', ')}` : ''}`, { quiet: true });
+    }
+    const every = Math.min(...live.filter(d => d.cfg.news.headlines).map(d => d.cfg.news.moodEvery), Infinity);
+    if (Number.isFinite(every) && N.heads.length && !N.moodBusy && (force.mood || Date.now() - N.moodAt > every * 60000) && (force.mood || !N.mood || N.heads.some(h => (h.t || 0) * 1000 > N.moodAt))) {
+      const keys = [...new Set(live.flatMap(d => d.cfg.markets.map(m => deskAssetKey(m.symbol))))];
+      N.moodBusy = true;
+      try {
+        const prompt = deskMoodPrompt(N.heads.filter(h => !h.t || h.t > nowS() - 12 * 3600).slice(0, 60), keys);
+        const r = await runClaudeCli(['-p', '--output-format', 'json', '--model', 'haiku', '--setting-sources', 'project,local', '--permission-mode', 'dontAsk'], { timeout: 180000, cwd: path.join(HOME, 'agent', 'work'), input: prompt });
+        let j = null; try { j = JSON.parse(String(r.out).trim().split(/\r?\n/).pop()); } catch { /* not json */ }
+        const mood = j && !j.is_error ? deskParseMood(j.result, keys) : null;
+        if (!mood) throw new Error(j && j.result ? String(j.result).slice(0, 160) : (r.err || `exit ${r.code}`).slice(0, 160));
+        N.mood = { ...mood, t: nowS(), headlines: Math.min(60, N.heads.length) }; N.moodAt = Date.now(); N.moodErr = null; dkSaveNews();
+        for (const d of live) if (d.cfg.news.headlines) { const mine = d.cfg.markets.map(m => deskAssetKey(m.symbol)).filter((x, i, a) => a.indexOf(x) === i).map(x => N.mood.assets[x] ? `${x} ${N.mood.assets[x].score >= 0 ? '+' : ''}${N.mood.assets[x].score}` : `${x} —`).join(', '); dkEmit(d, 'news', 'ok', `Настроение заголовков: ${mine}. ${N.mood.summary}`); }
+      } catch (e) { N.moodErr = e.message; N.moodAt = Date.now() - Math.max(0, every - 10) * 60000; for (const d of live) if (d.cfg.news.headlines) dkEmit(d, 'news', 'warn', `Оценка настроения не удалась: ${e.message}`, { quiet: true }); }
+      finally { N.moodBusy = false; }
+    }
+  } finally { DK.newsBusy = false; }
+}
+setInterval(() => deskNewsTick().catch(e => console.log(`desk news: ${e.message}`)), 60000);
+setTimeout(() => deskNewsTick().catch(() => {}), 15000);
+
+function deskView(d, full = false) {
+  const eq = dkEquity(d), st = deskStats(d.closed);
+  const v = { id: d.id, name: d.name, state: d.state, mode: d.cfg.mode, created: d.created, title: d.strategy.title, markets: d.cfg.markets, broker: d.broker, lastError: d.lastError,
+    balance: d.account.balance, equity: +eq.toFixed(2), start: d.account.start, open: d.positions.length, day: d.day, stats: st, agents: d.agents || {} };
+  if (full) {
+    Object.assign(v, { cfg: d.cfg, positions: d.positions, closed: d.closed.slice(-200), equityCurve: d.equity.slice(-1500), log: (d.log || []).slice(-250), setups: (d.setups || []).slice(-60), magic: d.cfg.mode === 'mt5demo' ? d.magic : undefined,
+      mk: Object.fromEntries(Object.entries(d.mk).map(([k, x]) => [k, { symbol: x.symbol, interval: x.interval, src: x.src, lastBar: x.lastBar, base: x.base, error: x.error }])),
+      strategy: { title: d.strategy.title, source: d.strategy.source, inputs: d.strategy.inputs },
+      news: deskNewsView(d) });
+  }
+  return v;
+}
+function deskNewsView(d) {
+  const N = DK.news, keys = [...new Set(d.cfg.markets.map(m => deskAssetKey(m.symbol)))], cur = [...new Set(d.cfg.markets.flatMap(m => deskCurrenciesOf(m.symbol)))];
+  return { calAt: N.calAt, calErr: N.calErr, next: deskNextEvents(N.cal, cur, nowS(), d.cfg.news.impact.length ? d.cfg.news.impact : ['High'], 6), headsAt: N.headsAt, heads: N.heads.slice(0, 25),
+    feedsErr: Object.fromEntries(Object.entries(N.headErr).filter(([u]) => d.cfg.news.feeds.includes(u))), mood: N.mood ? { t: N.mood.t, summary: N.mood.summary, assets: Object.fromEntries(keys.filter(k => N.mood.assets[k]).map(k => [k, N.mood.assets[k]])) } : null, moodErr: N.moodErr };
+}
+function deskSummary() {
+  const list = [...DK.desks.values()];
+  if (!list.length) return 'No desks yet.';
+  return list.map(d => { const v = deskView(d); return `${d.id} "${d.name}" ${v.state} ${v.mode} ${d.cfg.markets.map(mkKey).join(', ')} — equity ${v.equity} (start ${v.start}), open ${v.open}, closed ${v.stats.n} trades, win ${v.stats.win ?? '—'}%, PF ${v.stats.pf ?? '—'}, net ${v.stats.net}${d.lastError ? `; error: ${d.lastError}` : ''}`; }).join('\n');
+}
+
 // ───────── research sessions: several entry ideas, each formulated BEFORE testing, one shared trial count ─────────
 const RESEARCH_DIR = path.join(DATA_DIR, 'research'); fs.mkdirSync(RESEARCH_DIR, { recursive: true });
 const RS = new Map();
@@ -1921,6 +2366,10 @@ function normalize(ctx, bars) {
       total: S.closedtrades.length, profit_factor: S.grossloss ? Math.abs(S.grossprofit / S.grossloss) : null,
       sharpe: S.sharpe_ratio, closedtrades: S.closedtrades.map(tr), opentrades: (S.opentrades || []).map(tr),
     };
+    // pending exit orders after the last bar (strategy.exit stop/limit or loss/profit ticks) — the desk takes the strategy's own stop and target from them
+    const pend = (Array.isArray(S.pending_orders) ? S.pending_orders : []).filter(o => o && o.status === 'pending');
+    if (pend.length) Object.defineProperty(out.strategy, 'pending', { enumerable: false, value: pend.slice(-50).map(o => ({ id: o.id, category: o.category || (o.from_entry ? 'exit' : 'entry'), from_entry: o.from_entry || null,
+      type: o.type, direction: o.direction, stop: isNum(o.stop) ? o.stop : null, limit: isNum(o.limit) ? o.limit : null, loss: isNum(o.loss) ? o.loss : null, profit: isNum(o.profit) ? o.profit : null })) });
   }
   return out;
 }
@@ -2604,7 +3053,7 @@ function gitBashPath() {
 function withGitBash(env) { const b = gitBashPath(); if (b && !env.CLAUDE_CODE_GIT_BASH_PATH) env.CLAUDE_CODE_GIT_BASH_PATH = b; return env; }
 
 // Run the Claude Code CLI the same way the chat does (Windows: through cmd.exe because of the .cmd shim)
-function runClaudeCli(args, { timeout = 30000, cwd } = {}) {
+function runClaudeCli(args, { timeout = 30000, cwd, input } = {}) {
   return new Promise(resolve => {
     const env = claudeEnv(process.env);
     const cmd = IS_WIN ? (process.env.ComSpec || 'cmd.exe') : CFG.claudeBin;
@@ -2619,7 +3068,7 @@ function runClaudeCli(args, { timeout = 30000, cwd } = {}) {
     child.on('error', e => fin({ code: -1, out, err: e.message }));
     child.on('close', code => fin({ code, out, err }));
     child.stdin.on('error', () => { /* closed early */ });
-    child.stdin.end();
+    if (input !== undefined) child.stdin.end(String(input), 'utf8'); else child.stdin.end();
   });
 }
 const notFoundRe = /ENOENT|not recognized|не является внутренней|command not found|No such file|cannot find|9009/i;
@@ -3096,6 +3545,9 @@ const STATIC = {
   '/validate.js': ['public/validate.js', 'text/javascript; charset=utf-8'],
   '/repaint.js': ['public/repaint.js', 'text/javascript; charset=utf-8'],
   '/forward.js': ['public/forward.js', 'text/javascript; charset=utf-8'],
+  '/desk.js': ['public/desk.js', 'text/javascript; charset=utf-8'],
+  '/desk-office.js': ['public/desk-office.js', 'text/javascript; charset=utf-8'],
+  '/desk-builder.js': ['public/desk-builder.js', 'text/javascript; charset=utf-8'],
   '/watchlist.js': ['public/watchlist.js', 'text/javascript; charset=utf-8'],
   '/broker.js': ['public/broker.js', 'text/javascript; charset=utf-8'],
   '/search.js': ['public/search.js', 'text/javascript; charset=utf-8'],
@@ -3311,6 +3763,106 @@ const server = http.createServer(async (req, res) => {
     if (req.method === 'POST' && url.pathname === '/api/repaint/cancel') {
       const j = RJOBS.get(String((await readBody(req)).id || '')); if (j && j.state === 'running') j.cancel = true;
       return sendJSON(res, 200, { ok: true });
+    }
+    // ───── desk
+    if (url.pathname === '/api/desk' && req.method === 'GET') return sendJSON(res, 200, { ok: true, desks: [...DK.desks.values()].sort((a, b) => b.created - a.created).map(d => deskView(d)), mt5: { ready: MT5.ready, server: MT5.info?.server || '' } });
+    if (url.pathname === '/api/desk/news' && req.method === 'GET') {
+      const N = DK.news; return sendJSON(res, 200, { ok: true, calAt: N.calAt, calErr: N.calErr, cal: N.cal.filter(e => e.t > nowS() - 3600).slice(0, 80), headsAt: N.headsAt, heads: N.heads.slice(0, 60), headErr: N.headErr, mood: N.mood, moodAt: N.moodAt, moodErr: N.moodErr });
+    }
+    if (url.pathname === '/api/desk/news/refresh' && req.method === 'POST') {
+      if (!localOrigin(req)) return sendJSON(res, 403, { error: 'forbidden origin' });
+      const b = await readBody(req).catch(() => ({}));
+      deskNewsTick({ any: true, cal: true, heads: true, mood: !!(b && b.mood) }).catch(e => console.log(`desk news: ${e.message}`));
+      return sendJSON(res, 200, { ok: true });
+    }
+    if (url.pathname === '/api/desk/create' && req.method === 'POST') {
+      if (!localOrigin(req)) return sendJSON(res, 403, { error: 'forbidden origin' });
+      try { const d = await deskCreate(await readBody(req)); return sendJSON(res, 200, { ok: true, desk: deskView(d, true) }); }
+      catch (e) { return sendJSON(res, 200, { ok: false, error: e.message }); }
+    }
+    if (url.pathname === '/api/desk/stream' && req.method === 'GET') {
+      const id = url.searchParams.get('id') || ''; const d = DK.desks.get(id);
+      if (!d) return sendJSON(res, 404, { error: 'нет такого деска' });
+      res.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8', 'cache-control': 'no-cache', connection: 'keep-alive' });
+      res.write(': connected\n\n');
+      const sink = sseSink(res); (DK.sinks.get(id) || DK.sinks.set(id, new Set()).get(id)).add(sink);
+      sink('state', deskView(d));
+      const ping = setInterval(() => res.write(': ping\n\n'), 15000);
+      res.on('close', () => { clearInterval(ping); const set = DK.sinks.get(id); if (set) { set.delete(sink); if (!set.size) DK.sinks.delete(id); } });
+      return;
+    }
+    { const m = url.pathname.match(/^\/api\/desk\/(d[a-z0-9]+)(?:\/(pause|resume|delete|settings|close|log|chart))?$/);
+      if (m) {
+        const d = DK.desks.get(m[1]);
+        if (!d) return sendJSON(res, 404, { ok: false, error: 'нет такого деска' });
+        if (!m[2] && req.method === 'GET') return sendJSON(res, 200, { ok: true, desk: deskView(d, true) });
+        if (m[2] === 'chart' && req.method === 'GET') { // the office's wall screen: last bars of one market + this desk's trades and levels on it
+          const k = url.searchParams.get('k') || Object.keys(d.mk)[0], mk = d.mk[k];
+          if (!mk) return sendJSON(res, 200, { ok: false, error: 'нет такого рынка' });
+          try {
+            const bars = (await getBars(mk.symbol, mk.interval, 90)).slice(-90).map(b => ({ t: Math.floor(b.openTime / 1000), o: b.open, h: b.high, l: b.low, c: b.close }));
+            const mine = x => x.symbol === mk.symbol && x.interval === mk.interval, from = bars.length ? bars[0].t : 0;
+            const lastSu = [...(d.setups || [])].reverse().find(x => mine(x) && x.t >= from);
+            return sendJSON(res, 200, { ok: true, k, symbol: mk.symbol, interval: mk.interval, digits: digitsFor(mk.symbol, bars.length ? bars[bars.length - 1].c : 1), bars,
+              positions: d.positions.filter(mine).map(p => ({ side: p.side, et: p.et, entry: p.entry, sl: p.sl, tp: p.tp })),
+              closed: d.closed.filter(x => mine(x) && x.xt >= from).slice(-12).map(c => ({ side: c.side, et: c.et, xt: c.xt, entry: c.entry, exit: c.exit, net: c.net })),
+              setup: lastSu ? { t: lastSu.t, side: lastSu.side, decision: lastSu.decision } : null });
+          } catch (e) { return sendJSON(res, 200, { ok: false, error: e.message }); }
+        }
+        if (m[2] === 'log' && req.method === 'GET') {
+          let lines = []; try { lines = fs.readFileSync(path.join(DESK_DIR, `${d.id}.log.jsonl`), 'utf8').trim().split('\n').slice(-2000).map(l => JSON.parse(l)); } catch { /* none */ }
+          return sendJSON(res, 200, { ok: true, log: lines });
+        }
+        if (req.method !== 'POST') return sendJSON(res, 405, { ok: false, error: 'method' });
+        if (!localOrigin(req)) return sendJSON(res, 403, { error: 'forbidden origin' });
+        const b = await readBody(req).catch(() => ({})) || {};
+        if (m[2] === 'pause') { d.state = 'paused'; dkEmit(d, 'chief', 'warn', 'Деск на паузе: новых входов нет, открытые позиции' + (d.cfg.mode === 'mt5demo' ? ' остаются у брокера со своими стопами.' : ' стоят без сопровождения до возобновления.')); dkSave(d); }
+        else if (m[2] === 'resume') {
+          if (d.cfg.mode === 'mt5demo' && MT5.info?.server && d.broker && MT5.info.server !== d.broker) return sendJSON(res, 200, { ok: false, error: `Деск работал на ${d.broker}, а терминал сейчас на ${MT5.info.server}. Вернитесь на тот счёт или создайте новый деск.` });
+          // bars that closed during the pause are not traded late: start from now
+          for (const mk of Object.values(d.mk)) mk.lastStub = Math.max(mk.lastStub, nowS() - (INTERVALS[mk.interval] || 60));
+          d.state = 'running'; d.lastError = null; dkEmit(d, 'chief', 'ok', 'Деск снова в работе.'); dkSave(d);
+        } else if (m[2] === 'settings') {
+          const cur = d.cfg, next = deskNormConfig({ ...cur, ...b, mode: cur.mode, markets: cur.markets, risk: { ...cur.risk, ...(b.risk || {}) }, analyst: { ...cur.analyst, ...(b.analyst || {}) }, news: { ...cur.news, ...(b.news || {}) }, account: cur.account });
+          next.markets = cur.markets; d.cfg = next; if (b.name) d.name = String(b.name).slice(0, 60);
+          dkEmit(d, 'chief', 'ok', `Настройки обновлены: риск ${next.risk.riskPct}%, до ${next.risk.maxOpen} позиций, дневной лимит ${next.risk.dailyLossPct}%, новости ${next.news.calendar ? 'вкл' : 'выкл'}.`); dkSave(d);
+        } else if (m[2] === 'close') {
+          const p = d.positions.find(x => x.id === b.pid); if (!p) return sendJSON(res, 200, { ok: false, error: 'позиция уже закрыта' });
+          await dkClose(d, p, 'manual', p.last ?? p.entry); dkSave(d);
+        } else if (m[2] === 'delete') {
+          if (d.positions.length && !b.force) return sendJSON(res, 200, { ok: false, error: `Открыто позиций: ${d.positions.length}. Сначала закройте их${d.cfg.mode === 'mt5demo' ? ' (иначе они останутся на демо-счёте без сопровождения)' : ''}.`, open: d.positions.length });
+          DK.desks.delete(d.id); for (const f of [`${d.id}.json`, `${d.id}.log.jsonl`]) { try { fs.renameSync(path.join(DESK_DIR, f), path.join(DESK_DIR, `_deleted_${f}`)); } catch { /* none */ } }
+          return sendJSON(res, 200, { ok: true });
+        }
+        dkPush(d, 'state', deskView(d));
+        return sendJSON(res, 200, { ok: true, desk: deskView(d, true) });
+      }
+    }
+    // MOCK test hook: replay the last N closed bars through the desk as if they arrived live (signals, risk, sizing, paper exits)
+    if ((CFG.mock || process.env.QL_TEST === '1') && req.method === 'POST' && url.pathname === '/api/debug/desk-replay') {
+      const b = await readBody(req); const d = DK.desks.get(b.id); if (!d) return sendJSON(res, 404, { error: 'no desk' });
+      if (b.calendar) DK.news.cal = b.calendar; if (b.mood !== undefined) DK.news.mood = b.mood;
+      // every market's bars in time order, so the desk's clock only moves forward (several markets interleave like live)
+      const steps = [];
+      for (const [k, mk] of Object.entries(d.mk)) {
+        const tf = (INTERVALS[mk.interval] || 60) * 1000;
+        const all = closedBars(await getBars(mk.symbol, mk.interval, 5000, true, VAL_MAX_BARS), mk.interval), n = Math.min(Number(b.bars) || 200, all.length - 400);
+        const startI = all.length - n; mk.lastBar = Math.floor(all[startI - 1].openTime / 1000); mk.lastStub = mk.lastBar; mk.histFrom = Math.floor(all[Math.max(0, startI - 1500)].openTime / 1000);
+        for (let i = startI; i < all.length - 1; i++) steps.push({ k, i, all, tf, t: all[i].openTime + tf });
+      }
+      steps.sort((a, b) => a.t - b.t);
+      d.day = null;
+      d._sim = true;
+      try {
+        for (const st of steps) {
+          const mk = d.mk[st.k], closed = st.all.slice(0, st.i + 1).filter(x => x.openTime >= mk.histFrom * 1000), forming = st.all[st.i + 1];
+          d._simNow = Math.floor(st.t / 1000) + 2;
+          dkDay(d);
+          await dkMarket(d, st.k, { closed, forming, tf: st.tf, src: mk.src });
+        }
+      } finally { delete d._sim; delete d._simNow; }
+      dkSave(d);
+      return sendJSON(res, 200, { ok: true, desk: deskView(d, true) });
     }
     if (url.pathname === '/api/forward' && req.method === 'GET') return sendJSON(res, 200, { ok: true, tests: [...FW.tests.values()].sort((a, b) => b.created - a.created).map(t => fwView(t)) });
     if (url.pathname === '/api/forward/start' && req.method === 'POST') {
@@ -3753,6 +4305,30 @@ const server = http.createServer(async (req, res) => {
         if (st.emit) st.emit({ type: 'forward', test: fwView(t) });
         return sendJSON(res, 200, { ok: true, summary: `Forward test ${t.id} started for "${t.name}" ${t.symbol} ${t.interval} with frozen inputs ${JSON.stringify(t.inputs)}. Baseline from backtest: ${t.base.n} trades, win ${(t.base.win * 100).toFixed(0)}%, avg net ${t.base.avg.toFixed(2)}, DD95 ${t.base.dd95.toFixed(2)}. Paper trades are recorded on every closed bar while Pandich Lab is running; first checkpoint at ${t.rules.minTrades} closed trades.` });
       } catch (e) { return sendJSON(res, 200, { ok: false, error: e.message }); }
+    }
+    // Panda: `node ql.mjs desk-start [file.pine] [--mode paper|signals] [--markets SYM:tf,…] [--risk 1] [--name …]`, desk-status, desk-pause <id>, desk-resume <id>
+    if (req.method === 'POST' && url.pathname === '/api/agent/desk-start') {
+      const b = await readBody(req); const st = liveFor(b.sid);
+      if (!st || !st.chart) return sendJSON(res, 200, { ok: false, error: 'no active chat session' });
+      if (replayBlocked(st)) return sendJSON(res, 200, { ok: false, error: replayBlocked(st) });
+      if (b.mode === 'mt5demo') return sendJSON(res, 200, { ok: false, error: 'An MT5 demo desk sends real orders to the demo account: only the user starts it, in the Desk window (Деск → Новый деск). You can start "paper" or "signals".' });
+      try {
+        const markets = Array.isArray(b.markets) && b.markets.length ? b.markets : [{ symbol: st.chart.symbol, interval: st.chart.interval }];
+        const d = await deskCreate({ name: b.name || 'Panda', code: String(b.code || (st.lastGood && st.lastGood.code) || ''), inputs: b.inputs || {}, source: 'panda', mode: b.mode === 'signals' ? 'signals' : 'paper', markets,
+          risk: Number(b.risk) > 0 ? { riskPct: Number(b.risk) } : {}, account: { start: Number(b.start) > 0 ? Number(b.start) : 10000 } });
+        return sendJSON(res, 200, { ok: true, summary: `Desk ${d.id} "${d.name}" started: ${d.cfg.mode}, ${d.cfg.markets.map(mkKey).join(', ')}, risk ${d.cfg.risk.riskPct}% per trade, max ${d.cfg.risk.maxOpen} positions, daily loss limit ${d.cfg.risk.dailyLossPct}%.\n` +
+          Object.values(d.mk).map(x => `${x.symbol} ${x.interval} backtest (costs included): ${x.base.n} trades, PF ${x.base.pf ?? '—'}, win ${x.base.win ?? '—'}%, net ${x.base.net}`).join('\n') +
+          `\nIt trades the strategy's own rules on every closed bar; stop/target come from strategy.exit(stop, limit), else ATR. Tell the user: the desk is in the «Деск» button of the top bar (the panda office, positions, every step). A backtest line above is one run, not proof of an edge.` });
+      } catch (e) { return sendJSON(res, 200, { ok: false, error: e.message }); }
+    }
+    if (req.method === 'POST' && url.pathname === '/api/agent/desk-status') return sendJSON(res, 200, { ok: true, summary: deskSummary() });
+    if (req.method === 'POST' && /^\/api\/agent\/desk-(pause|resume)$/.test(url.pathname)) {
+      const b = await readBody(req), d = DK.desks.get(String(b.id || '')), act = url.pathname.endsWith('pause') ? 'pause' : 'resume';
+      if (!d) return sendJSON(res, 200, { ok: false, error: `no desk "${b.id}". ${deskSummary()}` });
+      if (act === 'pause') { d.state = 'paused'; dkEmit(d, 'chief', 'warn', 'Деск на паузе (Panda).'); }
+      else { if (d.cfg.mode === 'mt5demo') return sendJSON(res, 200, { ok: false, error: 'An MT5 demo desk is resumed only by the user in the Desk window.' }); for (const mk of Object.values(d.mk)) mk.lastStub = Math.max(mk.lastStub, nowS() - (INTERVALS[mk.interval] || 60)); d.state = 'running'; d.lastError = null; dkEmit(d, 'chief', 'ok', 'Деск снова в работе.'); }
+      dkSave(d); dkPush(d, 'state', deskView(d));
+      return sendJSON(res, 200, { ok: true, summary: `Desk ${d.id} is ${d.state}.` });
     }
     if (req.method === 'POST' && url.pathname === '/api/agent/forward-status') {
       const list = [...FW.tests.values()];

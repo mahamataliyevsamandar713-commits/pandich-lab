@@ -57,6 +57,13 @@ Statuses: MATCH (same direction, entry ≤ 0.5 ATR), NEAR (≤ 2 ATR), FAR, OPPO
     details: 'Every closed bar the app records fills with broker costs and compares them with the backtest (frequency, win rate, mean trade, drawdown vs Monte Carlo, losing streak, trades that appeared or vanished). First checkpoint = 20 closed trades.' },
   { name: 'forward-status', group: 'Testing', usage: 'forward-status',
     summary: 'every forward test: journal vs backtest and the verdict (РАНО СУДИТЬ / ДЕРЖИТСЯ / ПРЕДУПРЕЖДЕНИЕ / КРИТИЧНО). Fewer than 20 closed trades proves nothing.' },
+  // ── desk ──
+  { name: 'desk-start', group: 'Desk', usage: 'desk-start work/current.pine [--mode paper|signals] [--markets XAUUSDm:5m,BTCUSDT:15m] [--risk 1] [--name "My desk"]',
+    summary: 'start a desk: the strategy() trades on every closed bar of the listed markets (default: the chart) on a paper account or as Telegram signals, with risk limits. Only when the user asks for a desk / auto-trading on paper.',
+    details: `The script must be a strategy() with strategy.entry and strategy.exit(stop = …, limit = …): the desk takes its stop and target from there (no stop → 1.5 ATR). Check repaint first.
+--risk = % of equity per trade (default 1). Up to 8 markets. MT5 demo desks are started only by the user in the Desk window. The desk follows the rules only — you do not pick its trades.` },
+  { name: 'desk-status', group: 'Desk', usage: 'desk-status', summary: 'every desk: state, mode, markets, equity, closed trades, win rate, PF. A few trades prove nothing.' },
+  { name: 'desk-pause', group: 'Desk', usage: 'desk-pause <id> | desk-resume <id>', summary: 'pause or resume a desk (ids from desk-status).' },
   // ── research & memory ──
   { name: 'research-plan', group: 'Research', usage: 'research-plan --file work/research.json', summary: 'register research ideas before testing (frozen from then on; "append": true adds one — a derived idea also needs "parent" and "why"). See research.md.' },
   { name: 'research-skip', group: 'Research', usage: 'research-skip <id> <reason>', summary: 'mark an idea as not testable / skipped.' },

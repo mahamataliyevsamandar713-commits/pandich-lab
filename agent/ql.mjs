@@ -16,6 +16,8 @@
 //   node ql.mjs repaint-status <job id>       wait for a repaint check that is still running
 //   node ql.mjs forward-start [file.pine]     paper forward test of a strategy with frozen inputs (runs on every closed bar)
 //   node ql.mjs forward-status                all forward tests: journal vs backtest, verdict
+//   node ql.mjs desk-start [file.pine] [--mode paper|signals] [--markets SYM:tf,…] [--risk 1]   start a desk (strategy on every closed bar, paper / signals)
+//   node ql.mjs desk-status | desk-pause <id> | desk-resume <id>
 //   node ql.mjs youtube <link>                YouTube video → work/video_<id>.md (description, chapters, transcript)
 //   node ql.mjs journal [query | YouTube link]  earlier chats: verdicts, videos, last advice (was this checked before?)
 //   node ql.mjs watch-add [file.pine] [name]   turn the script's alerts into a Watch signal (every closed bar, Telegram)
@@ -103,6 +105,14 @@ try {
   } else if (cmd === 'forward-start') {
     const file = rest.find(x => /\.pine$/i.test(x));
     out(await post('/api/agent/forward-start', { code: file ? fs.readFileSync(path.resolve(file), 'utf8') : undefined }));
+  } else if (cmd === 'desk-start') {
+    const file = rest.find(x => /\.pine$/i.test(x)), opt = k => { const i = rest.indexOf('--' + k); return i >= 0 ? rest[i + 1] : undefined; };
+    const markets = (opt('markets') || '').split(',').map(x => x.trim()).filter(Boolean).map(x => { const [symbol, interval] = x.split(':'); return { symbol, interval }; });
+    out(await post('/api/agent/desk-start', { code: file ? fs.readFileSync(path.resolve(file), 'utf8') : undefined, mode: opt('mode'), markets, risk: opt('risk'), name: opt('name'), start: opt('start') }));
+  } else if (cmd === 'desk-status') {
+    out(await post('/api/agent/desk-status', {}));
+  } else if ((cmd === 'desk-pause' || cmd === 'desk-resume') && rest[0]) {
+    out(await post('/api/agent/' + cmd, { id: rest[0] }));
   } else if (cmd === 'forward-status') {
     out(await post('/api/agent/forward-status', {}));
   } else if (cmd === 'youtube' && rest[0]) {
