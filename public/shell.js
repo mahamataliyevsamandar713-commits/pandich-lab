@@ -9,6 +9,7 @@
     dark: { bg: '#0D0F12', text: '#9AA1AC', grid: '#171A20', line: '#262B34' },
     light: { bg: '#FFFFFF', text: '#57606C', grid: '#EEF0F3', line: '#DDE1E7' },
   };
+  const REPO = 'https://github.com/pandich93/pandich-lab';
   const getTheme = () => { try { return localStorage.getItem(KEY) === 'light' ? 'light' : 'dark'; } catch { return 'dark'; } };
   function applyTheme(t) {
     document.documentElement.dataset.theme = t;
@@ -33,6 +34,7 @@
     journal: svg('<path d="M5 3h9a1 1 0 011 1v13l-5.5-3L4 17V4a1 1 0 011-1z"/>'),
     sun: svg('<circle cx="10" cy="10" r="3.2"/><path d="M10 2.5v2M10 15.5v2M2.5 10h2M15.5 10h2M4.8 4.8l1.4 1.4M13.8 13.8l1.4 1.4M4.8 15.2l1.4-1.4M13.8 6.2l1.4-1.4"/>'),
     moon: svg('<path d="M15.5 12A6.5 6.5 0 018 4.5 6.5 6.5 0 1015.5 12z"/>'),
+    star: svg('<path d="M10 2.8l2.2 4.6 5 .7-3.6 3.5.9 5-4.5-2.4-4.5 2.4.9-5L2.8 8.1l5-.7z"/>'),
   };
   const PANDA = '<svg viewBox="0 0 24 24" width="30" height="30" aria-hidden="true"><circle cx="5.6" cy="6" r="3" fill="currentColor"/><circle cx="18.4" cy="6" r="3" fill="currentColor"/><circle cx="12" cy="13" r="8.4" fill="var(--panel)" stroke="currentColor" stroke-width="1.6"/><ellipse cx="8.7" cy="12.3" rx="1.9" ry="2.6" transform="rotate(-28 8.7 12.3)" fill="currentColor"/><ellipse cx="15.3" cy="12.3" rx="1.9" ry="2.6" transform="rotate(28 15.3 12.3)" fill="currentColor"/><ellipse cx="12" cy="16.4" rx="1.4" ry="1" fill="currentColor"/></svg>';
 
@@ -54,7 +56,7 @@
     ].filter(i => !i.need || window[i.need]);
     nav.innerHTML = `<div class="nav-logo" title="Pandich Lab">${PANDA}</div>` +
       items.map(i => `<button class="nav-btn" data-nav="${i.id}">${i.icon}<span>${i.label}</span></button>`).join('') +
-      `<div class="nav-sp"></div><button class="nav-btn nav-ico" id="themeBtn" title="Тема: светлая / тёмная" aria-label="Тема: светлая / тёмная"></button>`;
+      `<div class="nav-sp"></div><a class="nav-btn nav-ico" id="starBtn" href="${REPO}" target="_blank" rel="noopener" title="Поставить звезду Pandich Lab на GitHub" aria-label="Поставить звезду Pandich Lab на GitHub">${ICON.star}</a><button class="nav-btn nav-ico" id="themeBtn" title="Тема: светлая / тёмная" aria-label="Тема: светлая / тёмная"></button>`;
     document.body.prepend(nav);
     for (const i of items) nav.querySelector(`[data-nav="${i.id}"]`).onclick = () => i.run();
     $('themeBtn').onclick = () => setTheme(getTheme() === 'light' ? 'dark' : 'light');
@@ -87,6 +89,23 @@
       const syncAsk = () => ask.classList.toggle('on', !chat.classList.contains('collapsed'));
       new MutationObserver(syncAsk).observe(chat, { attributes: true, attributeFilter: ['class'] }); syncAsk();
     }
+    // ── a one-time ask for a GitHub star, after the app has helped a couple of times (two Panda answers or one validation report).
+    // Asked once ever: either button closes it for good.
+    const SK = 'ql.star.asked', WK = 'ql.star.wins';
+    const lsGet = k => { try { return localStorage.getItem(k); } catch { return null; } };
+    const lsSet = (k, v) => { try { localStorage.setItem(k, v); } catch { /* private mode */ } };
+    $('starBtn').addEventListener('click', () => lsSet(SK, '1'));
+    window.addEventListener('ql:win', e => {
+      if (lsGet(SK) || document.getElementById('starAsk')) return;
+      const n = (+lsGet(WK) || 0) + (e.detail === 'report' ? 2 : 1); lsSet(WK, String(n));
+      if (n < 2) return;
+      const c = document.createElement('div'); c.className = 'star-ask'; c.id = 'starAsk'; c.setAttribute('role', 'dialog'); c.setAttribute('aria-label', 'Нравится Pandich Lab?');
+      c.innerHTML = `<b>Нравится Pandich Lab?</b><p>Звезда на GitHub помогает другим трейдерам найти этот бесплатный инструмент. Это займёт пару секунд.</p>
+        <div class="star-acts"><a class="btn ask" id="starAskGo" href="${REPO}" target="_blank" rel="noopener">${ICON.star}<span>Поставить звезду</span></a><button class="btn" id="starAskNo">Не сейчас</button></div>`;
+      document.body.appendChild(c);
+      const done = () => { lsSet(SK, '1'); c.remove(); };
+      $('starAskGo').addEventListener('click', done); $('starAskNo').onclick = done;
+    });
     // ── status bar: data status next to the backend badge
     const ds = $('dataStatus'), badge = $('backendBadge'); if (ds && badge) badge.after(ds);
     window.dispatchEvent(new Event('resize'));

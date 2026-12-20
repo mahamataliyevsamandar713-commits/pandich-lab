@@ -1228,3 +1228,11 @@ body:not(.embed) .toolbar{container-type:inline-size;container-name:ws}
 @container dkmain (max-width:620px){.dk-stats{grid-template-columns:repeat(2,minmax(0,1fr))}}
 /* the pixel office is drawn for a dark room: keep the dark tokens inside it in the light theme too (speech bubbles, labels, wall screen) */
 .dk-stage{--bg:#0D0F12;--panel:#14171C;--panel2:#1B1F26;--panel3:#232830;--sunk:#0A0C0F;--line:#262B34;--line2:#343A45;--text:#E8EAED;--muted:#9AA1AC;--faint:#6B7280;--accent:#E8EAED;--green:#26a69a;--red:#ef5350;--ok:#3ddc84;--bad:#ff8a87;--warn:#ffca28}
+/* GitHub star: rail link and the one-time ask */
+#starBtn{text-decoration:none}
+#starBtn:hover{color:var(--acc-tx)}
+.star-ask{position:fixed;left:88px;bottom:38px;z-index:120;width:300px;background:var(--panel);border:1px solid var(--acc);border-radius:12px;padding:12px 14px;box-shadow:0 12px 32px rgba(0,0,0,.35);display:flex;flex-direction:column;gap:6px}
+.star-ask p{margin:0;color:var(--muted);font-size:12.5px}
+.star-acts{display:flex;gap:8px;margin-top:4px}
+.star-acts .btn{height:32px;display:inline-flex;align-items:center;gap:6px;text-decoration:none}
+.star-acts .btn svg{width:16px;height:16px}

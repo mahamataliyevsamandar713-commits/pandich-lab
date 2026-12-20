@@ -162,6 +162,7 @@
   const inputsTxt = (rep, inp) => Object.entries(inp || {}).filter(([k]) => k !== '__none').map(([k, v]) => `${(rep.grid.axes.find(a => a.key === k) || {}).label || k} = ${v}`).join(', ') || '—';
 
   function showReport(rep, s) {
+    window.dispatchEvent(new CustomEvent('ql:win', { detail: 'report' }));
     const { dlg, close } = overlay('vd-rep');
     const R = rep.region, C = rep.center, V = rep.verdict, M = rep.meta || {};
     const stat = (k, v, cls = '') => `<div class="stat"><div class="k">${k}</div><div class="v ${cls}" data-noi18n>${v}</div></div>`;

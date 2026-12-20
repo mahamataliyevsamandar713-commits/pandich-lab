@@ -2,6 +2,14 @@
 
 Раздел `## <версия>` попадает на страницу релиза GitHub (workflow Desktop build). Пиши человеческим языком: что изменилось для пользователя, без названий файлов и коммитов. Сначала по-русски, затем коротко по-английски.
 
+## 0.2.46
+
+- **Деск говорит на языке интерфейса.** В английском и узбекском интерфейсе плитки команды и реплики панд в офисе больше не показываются по-русски: переведены сообщения Аналитика (режим рынка и бэктест), Казначея (стоп, тейк, объём, риск) и Исполнителя (открытие сделки).
+- Ряд из восьми панд в деске переносится в две строки, когда окно узкое, — имена агентов больше не обрезаются.
+- **Звезда на GitHub.** Внизу левой панели — ссылка на страницу проекта. Один раз, после того как Panda дважды помог или вы получили отчёт проверки, приложение предложит поставить звезду; «Не сейчас» закрывает это навсегда.
+
+English: the Desk now speaks the interface language — the team tiles and the office speech bubbles are translated (analyst regime and backtest notes, treasurer sizing, executor fills); the team row wraps on narrow windows; a GitHub star link at the bottom of the left rail and a single, one-time "Enjoying Pandich Lab?" card after two Panda answers or a validation report ("Not now" closes it for good).
+
 ## 0.2.45
 
 - **Новый вид приложения.**

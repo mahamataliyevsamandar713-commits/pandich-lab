@@ -1400,7 +1400,7 @@ async function send(text, opts = {}) {
         if (!line.trim()) continue;
         let ev; try { ev = JSON.parse(line); } catch { continue; }
         if (ev.type === 'status') { stText = T(ev.text.replace(/…$/, '')); statusEl.textContent = `${stText} · ${mmss(Date.now() - t0)}`; }
-        else if (ev.type === 'stats') { const cc = checksCard(S.chatChecks = (S.chatChecks || []).concat(turnChecks)); if (cc && turnChecks.length) msgs.insertBefore(cc, statusEl); msgs.insertBefore(statsLine(ev), statusEl); }
+        else if (ev.type === 'stats') { window.dispatchEvent(new CustomEvent('ql:win', { detail: 'panda' })); const cc = checksCard(S.chatChecks = (S.chatChecks || []).concat(turnChecks)); if (cc && turnChecks.length) msgs.insertBefore(cc, statusEl); msgs.insertBefore(statsLine(ev), statusEl); }
         else if (ev.type === 'text') { msgs.insertBefore(Object.assign(document.createElement('div'), { className: 'msg ai', innerHTML: md(ev.text) }), statusEl); }
         else if (ev.type === 'run') {
           const d = document.createElement('details'); d.className = 'run ' + (ev.ok ? 'ok' : 'bad');

@@ -48,4 +48,4 @@ MOCK data: a paper forward starts (backtest trades already sorted into post-mort
 - `bridge_trade.py`: the bridge's trade commands on a stand-in MetaTrader5 module — the demo lock (a real account refuses `order` and `close`, nothing is sent), stops level, volume floored to the step, filling fallback after INVALID_FILL, positions by magic, a foreign position is not closed, deals of a position.
 
 ## App shell — `python3 tests/shell/ui.py`
-Section rail, Panda on the right (resize from its left edge), timeframe shortcuts, «Спросить Panda», status bar, light/dark theme (chart repaint, reload). 15 checks.
+Section rail, Panda on the right (resize from its left edge), timeframe shortcuts, «Спросить Panda», status bar, light/dark theme (chart repaint, reload), GitHub star link and its one-time ask. 19 checks.

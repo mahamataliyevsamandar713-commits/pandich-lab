@@ -1858,4 +1858,9 @@ window.QL_I18N_DICT = {
   "{0}: {1} {2} {3} {4} по {5}, стоп {6}, тейк {7}": ["{0}: {1} {2} {3} {4} at {5}, stop {6}, target {7}", "{0}: {1} {2} {3} {4} {5} narxida, stop {6}, teyk {7}"],
   "{0}: {1} {2} {3} {4} по {5}, стоп {6}, тейк {7}, тикет #{8}": ["{0}: {1} {2} {3} {4} at {5}, stop {6}, target {7}, ticket #{8}", "{0}: {1} {2} {3} {4} {5} narxida, stop {6}, teyk {7}, tiket #{8}"],
   "лота": ["lot", "lot"],
+  "Поставить звезду Pandich Lab на GitHub": ["Star Pandich Lab on GitHub", "Pandich Lab'ga GitHub'da yulduzcha qo'yish"],
+  "Нравится Pandich Lab?": ["Enjoying Pandich Lab?", "Pandich Lab yoqdimi?"],
+  "Звезда на GitHub помогает другим трейдерам найти этот бесплатный инструмент. Это займёт пару секунд.": ["A star on GitHub helps other traders find this free tool. It takes a couple of seconds.", "GitHub'dagi yulduzcha boshqa treyderlarga bu bepul vositani topishga yordam beradi. Bir-ikki soniya oladi."],
+  "Поставить звезду": ["Star it", "Yulduzcha qo'yish"],
+  "Не сейчас": ["Not now", "Hozir emas"],
 };
